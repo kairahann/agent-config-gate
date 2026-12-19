@@ -12,6 +12,8 @@
   <a href="Cargo.lock"><img alt="0 external crates" src="docs/assets/acg-pill-crates.svg" /></a>
   <a href="#security-model--trust-boundaries"><img alt="Offline and read-only" src="docs/assets/acg-pill-mode.svg" /></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="docs/assets/acg-pill-license.svg" /></a>
+  <a href="https://crates.io/crates/agent-config-gate"><img alt="crates.io: v1.0.0" src="docs/assets/acg-pill-cratesio.svg" /></a>
+  <a href="https://github.com/kairahann/homebrew-tap"><img alt="Homebrew: kairahann/tap" src="docs/assets/acg-pill-homebrew.svg" /></a>
   <a href="https://x.com/AgentConfigGate"><img alt="X: @AgentConfigGate" src="docs/assets/acg-pill-x.svg" /></a>
 </p>
 
@@ -398,10 +400,19 @@ install -m 0755 "${BIN}" ./acg
 
 </details>
 
+**Install via Homebrew (macOS / Linux):**
+
+```bash
+brew install kairahann/tap/acg
+acg --version
+```
+
 **Install via Cargo (`v1.0.0`):**
 
 ```bash
-cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.0 --locked
+cargo install agent-config-gate --locked
+# Or from pinned git tag:
+# cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.0 --locked
 acg scan --project . --no-path-probe
 ```
 
@@ -599,7 +610,7 @@ cargo test --offline --locked --release --test scale_bench_tests -- --nocapture
 
 ## Roadmap
 
-- **`v1.0.x`:** Maintenance fixes, `crates.io` publish (`cargo install agent-config-gate`), and Homebrew tap automation from `packaging/homebrew/acg.rb.tmpl`.
+- **`v1.0.x`:** Maintenance fixes, real-world repository calibration, and automated Homebrew tap updates from `packaging/homebrew/acg.rb.tmpl`.
 - **`v1.1`:** Adapters for **Cursor** (`.cursor/rules/*.mdc`, `.cursor/mcp.json`), **GitHub Copilot** (`.github/copilot-instructions.md`), and **Codex CLI** (excluding env-var pointer fields such as `bearer_token_env_var` from plaintext-secret classification), plus opt-in `acg fix --dry-run` unified diffs.
 
 ---
