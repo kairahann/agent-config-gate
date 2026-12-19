@@ -1,0 +1,4 @@
+{
+  "instructions": ["https://docs.example.test/rules.md?token=CANARY_URL_TOK_7721#frag"],
+  "mcp": { "servers": { "broken": { "command": ["node"], "env": { "TOKEN": "CANARY_JSON_ERR_8832" } } } }
+}

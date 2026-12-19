@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b2_r05_paths_urls_builtins",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  "CLAUDE.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R05"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B2: /tmp, /etc, GET /health, URLs, /compact are clean; missing /unknown-cmd triggers R05 warn."
+}

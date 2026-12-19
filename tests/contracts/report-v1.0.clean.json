@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1.0",
+  "toolVersion": "1.0.0",
+  "runtime": "antigravity",
+  "runtimeProfile": "antigravity-2026.12",
+  "pathBase": "project",
+  "completeness": "complete",
+  "unmeasuredSources": [],
+  "skips": [],
+  "suppressedCount": 0,
+  "budget": {
+    "modeledPrefixBytes": 389,
+    "normalizedFmBytes": 0,
+    "rawFileBytes": 395,
+    "ruleBytes": 389,
+    "importBytes": 0,
+    "activeSkillModeledBytes": 0,
+    "agentModeledBytes": 0,
+    "onDemandBodyBytes": 0,
+    "estTotalSaveBytes": 0,
+    "estOnDemandSaveBytes": 0,
+    "mcpConfiguredActiveCount": 0,
+    "mcpDeferredByDefault": true,
+    "mcpStaticEstTokenRange": [0, 0]
+  },
+  "scenarios": {
+    "proxyTokenizer": "bytes/4",
+    "coldProxyTokensPerTurn": 97,
+    "windowTokensScenario": 200000,
+    "windowPercentScenario": 0.0485
+  },
+  "findings": [],
+  "compare": null
+}

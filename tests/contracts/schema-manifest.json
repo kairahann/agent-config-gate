@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0",
+  "configVersion": "1.0",
+  "runtimes": ["antigravity", "claude", "opencode"],
+  "runtimeProfiles": [
+    "antigravity-2026.12",
+    "antigravity-2026.12-eager",
+    "claude-2026.12",
+    "opencode-2026.12"
+  ],
+  "pathBase": ["project", "root", "home"],
+  "completeness": ["complete", "incomplete"],
+  "layer": ["user", "project", "effective"],
+  "severity": ["error", "warn", "info"],
+  "savingsScope": ["prefix", "on_demand", "none"],
+  "columnKind": "unicodeCodePoints",
+  "endColInclusive": false,
+  "category": [
+    "budget",
+    "duplication",
+    "collision",
+    "mcp",
+    "reference",
+    "gating",
+    "leak",
+    "frontmatter",
+    "security",
+    "import",
+    "dead_code",
+    "truncation",
+    "hygiene",
+    "policy"
+  ],
+  "skipCodes": {
+    "securityRelevantTrue": [
+      "file_too_large",
+      "symlink_skipped",
+      "non_regular_file",
+      "invalid_utf8",
+      "malformed_target_json",
+      "duplicate_json_key",
+      "lone_surrogate",
+      "json_depth_cap",
+      "json_items_cap",
+      "ac_match_cap_reached",
+      "max_files_cap",
+      "max_total_bytes_cap",
+      "max_depth_cap",
+      "inconsistent_snapshot",
+      "unreadable_file",
+      "cloud_placeholder_skipped"
+    ],
+    "securityRelevantFalse": [
+      "mcp_disabled_by_flag",
+      "incomplete_remote_instructions",
+      "unsupported_frontmatter_syntax",
+      "shell_wrapper_hook",
+      "mixed_opencode_v1_v2_schema",
+      "external_import_disallowed",
+      "unsupported_manifest_inherits"
+    ]
+  },
+  "savingsPriorityOrder": ["R09", "R08", "R05", "R02", "R06", "R03", "R01"],
+  "r09NonSuppressibleRuleIds": ["R09", "R09a", "R09b", "R09c", "R09d"]
+}

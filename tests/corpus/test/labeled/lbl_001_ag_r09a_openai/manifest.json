@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "lbl_001_ag_r09a_openai",
+    "split":  "test",
+    "kind":  "labeled",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09a"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out labeled case lbl_001_ag_r09a_openai."
+}

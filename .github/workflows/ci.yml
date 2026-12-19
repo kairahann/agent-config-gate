@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Verify zero third-party Cargo crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg_count=$(grep -c '^\[\[package\]\]' Cargo.lock)
+          echo "Cargo.lock package count: ${pkg_count}"
+          test "${pkg_count}" -eq 1
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+
+      - name: Run clippy (all targets, deny warnings)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --offline --locked --all-targets -- -D warnings
+
+      - name: Run full offline test suite (excluding release-only scale bench) and capture log
+        shell: bash
+        env:
+          ACG_PROP_SEED: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts
+          cargo test --offline --locked -- --skip layer5_scale_bench --nocapture 2>&1 | tee "ci-artifacts/test-${{ matrix.os }}.log"
+
+      - name: Build release binary offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --offline --locked --release
+
+      - name: Run release scale benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --offline --locked --release --test scale_bench_tests -- --nocapture 2>&1 | tee "ci-artifacts/scale-${{ matrix.os }}.log"
+
+      - name: Verify frozen test corpus SHA256 manifest (exact file set)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}" || { echo "No working Python interpreter found" >&2; exit 1; }
+          "${PY}" .github/scripts/verify_frozen.py
+
+      - name: Generate SHA256SUMS for CI logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}" || { echo "No working Python interpreter found" >&2; exit 1; }
+          "${PY}" - <<'PYEOF'
+          import hashlib, pathlib
+          out = []
+          for p in sorted(pathlib.Path("ci-artifacts").glob("*.log")):
+              h = hashlib.sha256(p.read_bytes()).hexdigest()
+              out.append(f"{h}  {p.name}")
+          pathlib.Path("ci-artifacts/SHA256SUMS").write_text("\n".join(out) + "\n", encoding="utf-8")
+          PYEOF
+
+      - name: Upload test log artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-logs-${{ matrix.os }}
+          path: ci-artifacts/
+          retention-days: 14
+
+  msrv:
+    name: MSRV Check (Rust 1.75.0 / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.75.0 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.75.0 --profile minimal --no-self-update
+          rustc +1.75.0 --version
+
+      - name: Run MSRV offline test suite across all targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.75.0 test --offline --locked -- --skip layer5_scale_bench

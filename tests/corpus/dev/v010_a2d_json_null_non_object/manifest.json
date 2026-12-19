@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_a2d_json_null_non_object",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+                          {
+                              "securityRelevant":  true,
+                              "code":  "malformed_target_json",
+                              "file":  ".mcp.json"
+                          }
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "A2d: null JSON root in target MCP config emits securityRelevant SKIP without crashing."
+}

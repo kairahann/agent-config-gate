@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "clean_054_opencode_docs-site",
+    "split":  "test",
+    "kind":  "clean",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out clean repo #054 (opencode / docs-site). Expects 0 findings."
+}

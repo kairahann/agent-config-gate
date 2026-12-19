@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "local-docs": {
+      "command": "node",
+      "args": ["tools/docs-mcp.js"],
+      "env": {
+        "NODE_ENV": "development",
+        "MAX_TOKENS": "2048",
+        "PORT": "8080",
+        "API_TOKEN": "${DOCS_API_TOKEN}"
+      }
+    }
+  }
+}

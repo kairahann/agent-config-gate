@@ -1,0 +1,299 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Release Pre-flight (${{ matrix.os }})
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require successful main push CI for the tagged commit
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          ci=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1" \
+            --jq '.workflow_runs[0] | [.head_sha, .head_branch, .event, .status, .conclusion] | join(":")')
+          test "$ci" = "${sha}:main:push:completed:success" || { echo "No green main CI for ${sha}" >&2; exit 1; }
+
+      - name: Install Rust stable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default stable
+
+      - name: Verify tag matches Cargo.toml, resides on main, and uses zero external crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse --verify origin/main >/dev/null
+          git merge-base --is-ancestor HEAD origin/main
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}" || { echo "No working Python interpreter found" >&2; exit 1; }
+          "${PY}" - <<'PYEOF'
+          import os, pathlib, re, sys
+          cargo_toml = pathlib.Path("Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml, re.MULTILINE)
+          assert m, "Cargo.toml version not found"
+          expected_tag = f"v{m.group(1)}"
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          print(f"Tag={ref_name}, Cargo.toml expected={expected_tag}")
+          if ref_name != expected_tag:
+              sys.exit(1)
+          lock_pkgs = len(re.findall(r'^\[\[package\]\]', pathlib.Path("Cargo.lock").read_text(encoding="utf-8"), re.MULTILINE))
+          print(f"Cargo.lock package count={lock_pkgs}")
+          if lock_pkgs != 1:
+              sys.exit(1)
+          PYEOF
+
+      - name: Verify fmt, clippy, offline test suite, and release scale benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --offline --locked --all-targets -- -D warnings
+          cargo test --offline --locked -- --skip layer5_scale_bench
+          cargo test --offline --locked --release --test scale_bench_tests -- --nocapture
+
+      - name: Verify frozen test corpus SHA256 manifest (exact file set)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}" || { echo "No working Python interpreter found" >&2; exit 1; }
+          "${PY}" .github/scripts/verify_frozen.py
+
+  msrv:
+    name: Release MSRV Check (Rust 1.75.0 / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.75.0 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.75.0 --profile minimal --no-self-update
+          rustc +1.75.0 --version
+
+      - name: Run MSRV offline test suite across all targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.75.0 test --offline --locked -- --skip layer5_scale_bench
+
+  build-release:
+    name: Build ${{ matrix.target }}
+    needs: [verify, msrv]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: acg.exe
+            artifact_name: acg-x86_64-pc-windows-msvc.exe
+            rustflags: "-C target-feature=+crt-static"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            bin_name: acg
+            artifact_name: acg-x86_64-unknown-linux-musl
+            rustflags: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            bin_name: acg
+            artifact_name: acg-aarch64-unknown-linux-musl
+            rustflags: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bin_name: acg
+            artifact_name: acg-aarch64-apple-darwin
+            rustflags: ""
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            bin_name: acg
+            artifact_name: acg-x86_64-apple-darwin
+            rustflags: ""
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable toolchain for target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --target "${{ matrix.target }}" --no-self-update
+          rustup default stable
+
+      - name: Install musl-tools on Linux
+        if: endsWith(matrix.target, '-unknown-linux-musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Verify zero external crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(grep -c '^\[\[package\]\]' Cargo.lock)" -eq 1
+
+      - name: Build offline release binary
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          set -euo pipefail
+          cargo build --offline --locked --release --target "${{ matrix.target }}"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "dist/${{ matrix.artifact_name }}"
+
+      - name: Smoke-test built release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="dist/${{ matrix.artifact_name }}"
+          if [[ "${{ matrix.target }}" == *-unknown-linux-musl ]]; then
+            file_out=$(file "${bin}")
+            echo "${file_out}"
+            echo "${file_out}" | grep -Eq 'statically linked|static-pie linked'
+            headers=$(readelf -lW -dW "${bin}")
+            if grep -E 'INTERP|NEEDED' <<<"$headers"; then exit 1; fi
+          fi
+          if [[ "${{ matrix.target }}" == *-apple-darwin ]]; then
+            arch=$(uname -m)
+            test "${arch/arm64/aarch64}-apple-darwin" = "${{ matrix.target }}"
+            lipo "$bin" -verify_arch "$arch"
+          fi
+          test "$("${bin}" --version)" = "acg ${GITHUB_REF_NAME#v}"
+          "${bin}" --help | grep -q "Usage:"
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          printf '# Smoke\nKeep changes concise.\n' > "${tmp_dir}/AGENTS.md"
+          for fmt in json sarif markdown pretty; do
+            "${bin}" scan --scope project --project "${tmp_dir}" --format "${fmt}" --no-path-probe > "${tmp_dir}/out.${fmt}"
+            test -s "${tmp_dir}/out.${fmt}"
+          done
+          "${bin}" check --scope project --project "${tmp_dir}" --format json --no-path-probe > "${tmp_dir}/check.json"
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}" || { echo "No working Python interpreter found" >&2; exit 1; }
+          "${PY}" - "${tmp_dir}" <<'PYEOF'
+          import json, pathlib, sys
+          d = pathlib.Path(sys.argv[1])
+          rep = json.loads((d / "out.json").read_text(encoding="utf-8"))
+          assert rep["schemaVersion"] == "1.0", rep
+          assert rep["completeness"] == "complete", rep
+          assert rep["findings"] == [], rep
+          chk = json.loads((d / "check.json").read_text(encoding="utf-8"))
+          assert chk == rep, "check and scan JSON must match"
+          sarif = json.loads((d / "out.sarif").read_text(encoding="utf-8"))
+          assert sarif["version"] == "2.1.0", sarif
+          notifs = sarif["runs"][0]["tool"]["driver"]["notifications"]
+          assert len(notifs) == 23, f"expected 23 notifications, got {len(notifs)}"
+          md = (d / "out.markdown").read_text(encoding="utf-8")
+          assert "## " in md or "# " in md, "markdown output missing heading"
+          PYEOF
+
+      - name: Upload release binary artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: "dist/${{ matrix.artifact_name }}"
+          if-no-files-found: error
+
+  checksums:
+    name: Generate SHA256SUMS, Attest & Publish Release
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Compute SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          expected=(acg-aarch64-apple-darwin acg-aarch64-unknown-linux-musl acg-x86_64-apple-darwin acg-x86_64-pc-windows-msvc.exe acg-x86_64-unknown-linux-musl)
+          diff -u <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+          sha256sum "${expected[@]}" > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/acg-*
+            release-assets/SHA256SUMS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          files: |
+            release-assets/acg-*
+            release-assets/SHA256SUMS

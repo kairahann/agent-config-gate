@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "clean_038_claude_fintech-ledger",
+    "split":  "test",
+    "kind":  "clean",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out clean repo #038 (claude / fintech-ledger). Expects 0 findings."
+}

@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b8_json_rfc8259_escaping",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B8: \u0026 and apostrophe in skill descriptions serialize as RFC 8259 literals without \\u0026/\\u0027."
+}

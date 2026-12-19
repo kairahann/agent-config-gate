@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_f2_fence_r02_ignored",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  "AGENTS.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R02"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "F2-FENCE: identical lines inside ``` fence ignored; duplicate prose line flagged once."
+}

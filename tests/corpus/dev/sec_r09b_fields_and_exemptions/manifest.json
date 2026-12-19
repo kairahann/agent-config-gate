@@ -1,0 +1,38 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_r09b_fields_and_exemptions",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".opencode/opencode.json",
+                                 "minCount":  6,
+                                 "severity":  "error",
+                                 "ruleId":  "R09b"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+                          "hardcoded_bearer_9182",
+                          "secret_default_7711",
+                          "cli_arg_secret_4422",
+                          "url_pass_6633",
+                          "oauth_secret_5544",
+                          "camel_secret_3355"
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-4: flags env, headers, args, URL userinfo/query, oauth.client_secret, ${VAR:-secret}, apiKey; 0 FP on MAX_TOKENS, TOKENIZERS_PARALLELISM, KEYBOARD_LAYOUT, BYPASS_CACHE, AUTHOR, {file:...}, paths."
+}

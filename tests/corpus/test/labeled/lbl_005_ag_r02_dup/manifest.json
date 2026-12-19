@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "lbl_005_ag_r02_dup",
+    "split":  "test",
+    "kind":  "labeled",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R02"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out labeled case lbl_005_ag_r02_dup."
+}

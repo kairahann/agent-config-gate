@@ -1,0 +1,29 @@
+# Local personal config (never commit personal forbidden lists)
+acg.local.json
+*.local.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# Local automated execution logs (never commit raw run logs)
+logs/
+
+# Rust build artifacts
+target/
+
+# Local CI / release staging artifacts
+ci-artifacts/
+dist/
+
+# Local release downloads / verification artifacts
+/acg
+/acg.exe
+/acg-aarch64-apple-darwin
+/acg-aarch64-unknown-linux-musl
+/acg-x86_64-apple-darwin
+/acg-x86_64-pc-windows-msvc.exe
+/acg-x86_64-unknown-linux-musl
+/SHA256SUMS

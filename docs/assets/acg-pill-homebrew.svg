@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="26" viewBox="0 0 192 26" role="img" aria-label="HOMEBREW: kairahann/tap">
+  <title>HOMEBREW: kairahann/tap</title>
+  <rect width="78" height="26" fill="#161618"/>
+  <rect x="78" width="114" height="26" fill="#5C6069"/>
+  <rect x="0.5" y="0.5" width="191" height="25" fill="none" stroke="#161618" stroke-opacity="0.22"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="700" letter-spacing="0.6" text-anchor="middle" fill="#F4F3F1">
+    <text x="39.0" y="16.8">HOMEBREW</text>
+    <text x="135.0" y="16.8">kairahann/tap</text>
+  </g>
+</svg>

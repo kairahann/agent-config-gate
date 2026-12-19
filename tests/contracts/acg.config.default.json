@@ -1,0 +1,33 @@
+{
+  "configVersion": "1.0",
+  "budgets": {
+    "maxActiveBytes": 7500,
+    "maxSkillFmBytes": 220,
+    "maxSkillBodyPreloadBytes": 24000,
+    "maxSkillBodyHardBytes": 46080,
+    "maxSkillBodyHardLines": 800,
+    "maxActiveMcpServers": 8,
+    "maxMcpEstTokens": 12000,
+    "r13WarnBullets": 120,
+    "r13InfoBullets": 60
+  },
+  "rules": {
+    "disabled": [],
+    "severityOverrides": {}
+  },
+  "r06RareKeywords": [
+    "docx",
+    "pdf",
+    "pptx",
+    "xlsx",
+    "terraform",
+    "kubernetes",
+    "migration",
+    "billing"
+  ],
+  "r07CrossRuntimeLiterals": [],
+  "r09AllowlistedFiles": [],
+  "r14ForbiddenLiterals": [],
+  "r14CaseSensitive": false,
+  "allowExternalImports": false
+}

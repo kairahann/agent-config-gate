@@ -1,0 +1,30 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_r09a_placeholders_clean",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "ruleId":  "R09a"
+                              }
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-4: deterministic placeholders (example, dummy, xxxx, 000000, \u003cYOUR_KEY\u003e) emit 0 R09a findings."
+}

@@ -1,0 +1,89 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "rt_antigravity_triggers_24kb_hooks_manifests",
+    "split":  "dev",
+    "kind":  "runtime",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R01"
+                             },
+                             {
+                                 "file":  ".agents/rules/bad-trigger.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R08a"
+                             },
+                             {
+                                 "file":  ".agents/rules/huge-inc.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R12a"
+                             },
+                             {
+                                 "file":  ".agents/rules/cycle-a.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R10"
+                             },
+                             {
+                                 "file":  ".agents/rules/cycle-b.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R10"
+                             },
+                             {
+                                 "file":  ".agents/skills/noname/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R08b"
+                             },
+                             {
+                                 "file":  ".agents/skills/nodesc/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R08b"
+                             },
+                             {
+                                 "file":  ".agents/hooks.json",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R13b"
+                             }
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "file":  ".agents/rules/valid-glob.md",
+                                  "ruleId":  "R08a"
+                              },
+                              {
+                                  "file":  ".agents/rules/valid-manual.md",
+                                  "ruleId":  "R08a"
+                              },
+                              {
+                                  "file":  ".agents/skills/folder_diff/SKILL.md",
+                                  "ruleId":  "R08b"
+                              }
+                          ],
+    "expectedSkips":  [
+                          {
+                              "securityRelevant":  false,
+                              "code":  "unsupported_manifest_inherits",
+                              "file":  ".agents/skills.json"
+                          }
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "Antigravity matrix: 4 triggers, 24KB raw include cap, R10 cycle, vendor folder!=name + metadata map, hooks.json R13b, skills.json inherits SKIP."
+}

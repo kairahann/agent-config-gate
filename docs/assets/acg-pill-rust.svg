@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="149" height="26" viewBox="0 0 149 26" role="img" aria-label="RUST: 1.75+ MSRV">
+  <title>RUST: 1.75+ MSRV</title>
+  <rect width="51" height="26" fill="#161618"/>
+  <rect x="51" width="98" height="26" fill="#B83B10"/>
+  <rect x="0.5" y="0.5" width="148" height="25" fill="none" stroke="#161618" stroke-opacity="0.22"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="700" letter-spacing="0.6" text-anchor="middle" fill="#F4F3F1">
+    <text x="25.5" y="16.8">RUST</text>
+    <text x="100.0" y="16.8">1.75+ MSRV</text>
+  </g>
+</svg>

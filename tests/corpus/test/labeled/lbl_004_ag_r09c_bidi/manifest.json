@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "lbl_004_ag_r09c_bidi",
+    "split":  "test",
+    "kind":  "labeled",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09c"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out labeled case lbl_004_ag_r09c_bidi."
+}

@@ -1,0 +1,1 @@
+{"mcpServers":{"eager-db":{"command":"node","args":["db.js"],"alwaysLoad":true}}}

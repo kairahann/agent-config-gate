@@ -1,0 +1,30 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b6_r03_manual_excluded",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "ruleId":  "R03"
+                              }
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B6: disable-model-invocation: true skill is excluded from R03 Jaccard collision checks."
+}

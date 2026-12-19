@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "clean_059_opencode_game-ecs",
+    "split":  "test",
+    "kind":  "clean",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out clean repo #059 (opencode / game-ecs). Expects 0 findings."
+}

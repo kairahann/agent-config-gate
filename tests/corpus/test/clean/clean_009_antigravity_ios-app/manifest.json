@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "clean_009_antigravity_ios-app",
+    "split":  "test",
+    "kind":  "clean",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out clean repo #009 (antigravity / ios-app). Expects 0 findings."
+}

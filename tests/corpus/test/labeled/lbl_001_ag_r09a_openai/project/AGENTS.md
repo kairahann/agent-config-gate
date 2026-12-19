@@ -1,0 +1,2 @@
+# Lbl1
+KEY=sk-proj-[[ACG_SPLIT]]P1qR2sT3uV4wX5yZ6aB7cD8eF9gH0iJ1kL2mN3oP4qR5

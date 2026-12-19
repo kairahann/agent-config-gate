@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "repo-index": {
+      "command": "node",
+      "args": ["index.js"],
+      "env": {
+        "AUTHOR": "ci-bot",
+        "BYPASS_CACHE": "false",
+        "TOKENIZERS_PARALLELISM": "false",
+        "SERVICE_KEY": "${SERVICE_KEY}"
+      }
+    }
+  }
+}

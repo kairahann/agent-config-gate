@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "clean_013_antigravity_sec-audit",
+    "split":  "test",
+    "kind":  "clean",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out clean repo #013 (antigravity / sec-audit). Expects 0 findings."
+}

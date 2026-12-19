@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_nested_references_r07",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".agents/skills/ops/references/nested/notes.md",
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R07"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "NESTED-REF: recursive references/ finds cross-runtime CLAUDE.md leak as R07 info."
+}

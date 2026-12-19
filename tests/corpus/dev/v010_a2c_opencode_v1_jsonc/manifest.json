@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_a2c_opencode_v1_jsonc",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "A2c: JSONC single-line, block comments, and trailing commas parse cleanly."
+}

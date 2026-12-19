@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "toolVersion": "1.0.0",
+  "runtime": "antigravity",
+  "runtimeProfile": "antigravity-2026.12",
+  "pathBase": "project",
+  "completeness": "complete",
+  "unmeasuredSources": [
+    "antigravity_mcp_doc_conflict:public_lazy_vs_installed_system_prompt"
+  ],
+  "skips": [],
+  "suppressedCount": 0,
+  "budget": {
+    "modeledPrefixBytes": 1240,
+    "normalizedFmBytes": 112,
+    "rawFileBytes": 1268,
+    "ruleBytes": 1128,
+    "importBytes": 0,
+    "activeSkillModeledBytes": 112,
+    "agentModeledBytes": 0,
+    "onDemandBodyBytes": 420,
+    "estTotalSaveBytes": 0,
+    "estOnDemandSaveBytes": 0,
+    "mcpConfiguredActiveCount": 0,
+    "mcpDeferredByDefault": true,
+    "mcpStaticEstTokenRange": [0, 0]
+  },
+  "scenarios": {
+    "proxyTokenizer": "bytes/4",
+    "coldProxyTokensPerTurn": 310,
+    "windowTokensScenario": 200000,
+    "windowPercentScenario": 0.155
+  },
+  "findings": [
+    {
+      "ruleId": "R09a",
+      "fingerprint": "a1b2c3d4e5f60718",
+      "severity": "error",
+      "category": "security",
+      "layer": "project",
+      "file": "skills/demo/SKILL.md",
+      "range": {
+        "startLine": 12,
+        "endLine": 12,
+        "startCol": 1,
+        "endCol": 57
+      },
+      "relatedLocations": [],
+      "matchedBytes": 56,
+      "estSaveBytes": 0,
+      "savingsScope": "none",
+      "message": "Hardcoded OpenAI project key detected (sk-proj-***[REDACTED len=56])",
+      "suggestion": "Move credential to an environment variable and rotate the exposed key.",
+      "suppressed": false
+    }
+  ],
+  "compare": null
+}

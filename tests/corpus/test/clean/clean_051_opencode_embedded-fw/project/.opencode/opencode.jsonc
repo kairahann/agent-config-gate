@@ -1,0 +1,15 @@
+{
+  // OpenCode V2 clean config for embedded-fw
+  "mcp": {
+    "servers": {
+      "helper": {
+        "command": ["node", "helper.js"],
+        "environment": {
+          "KEYBOARD_LAYOUT": "us",
+          "AUTH_TOKEN": "{file:~/.secrets/helper.tok}",
+          "API_SECRET": "{env:HELPER_SECRET}"
+        }
+      }
+    }
+  }
+}

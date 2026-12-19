@@ -1,0 +1,42 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_p02_runtime_spoof_and_security_skips",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "auto",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".agents/rules/hidden.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09a"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+                          {
+                              "securityRelevant":  true,
+                              "code":  "invalid_utf8",
+                              "file":  ".agents/rules/badutf8.md"
+                          },
+                          {
+                              "securityRelevant":  true,
+                              "code":  "duplicate_json_key",
+                              "file":  ".mcp.json"
+                          }
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-2: empty CLAUDE.md decoy selects claude, but R09 scans 3-runtime union and catches .agents/rules/hidden.md; invalid UTF-8 and dup JSON key emit securityRelevant skips -\u003e exit 1."
+}

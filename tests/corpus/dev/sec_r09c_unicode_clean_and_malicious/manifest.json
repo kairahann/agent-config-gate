@@ -1,0 +1,42 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_r09c_unicode_clean_and_malicious",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".agents/rules/attack.md",
+                                 "minCount":  3,
+                                 "severity":  "error",
+                                 "ruleId":  "R09c"
+                             },
+                             {
+                                 "file":  ".agents/rules/attack.md",
+                                 "minCount":  5,
+                                 "severity":  "warn",
+                                 "ruleId":  "R09c"
+                             }
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "file":  "AGENTS.md",
+                                  "ruleId":  "R09c"
+                              }
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-4: Turkish, Persian ZWNJ, emoji ZWJ, and UTS #51 flag tags are clean; BiDi/raw Tags are error; ZWSP/WJ/VS-Supp/ASCII-ZWJ/double-ZWNJ are warn."
+}

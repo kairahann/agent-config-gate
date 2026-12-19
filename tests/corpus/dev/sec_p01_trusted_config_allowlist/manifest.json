@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_p01_trusted_config_allowlist",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe",
+                     "--config",
+                     "trusted-config.json"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "file":  "AGENTS.md",
+                                  "ruleId":  "R09a"
+                              }
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-1 positive control: explicit out-of-band --config honors r09AllowlistedFiles and increments suppressedCount."
+}

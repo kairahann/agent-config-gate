@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b5_fm_comments_quoted_folded",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B5: # comments, quoted booleans, and folded \u003e block scalars with blank lines parse cleanly."
+}

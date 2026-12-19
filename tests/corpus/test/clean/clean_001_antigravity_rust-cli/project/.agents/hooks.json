@@ -1,0 +1,1 @@
+{"check":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"./scripts/check.sh"}]}]}}

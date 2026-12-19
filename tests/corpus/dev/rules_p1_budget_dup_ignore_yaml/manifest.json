@@ -1,0 +1,60 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "rules_p1_budget_dup_ignore_yaml",
+    "split":  "dev",
+    "kind":  "rules",
+    "runtime":  "antigravity",
+    "scope":  "effective",
+    "cliFlags":  [
+                     "--no-path-probe",
+                     "--config",
+                     "trusted-config.json"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R01"
+                             },
+                             {
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R03"
+                             },
+                             {
+                                 "file":  ".agents/skills/malformed/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R08b"
+                             },
+                             {
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R13a"
+                             },
+                             {
+                                 "file":  "AGENTS.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R14"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+                          {
+                              "securityRelevant":  false,
+                              "code":  "unsupported_frontmatter_syntax",
+                              "file":  ".agents/skills/anchors/SKILL.md"
+                          }
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-5/8 + P1-2/4: R01 warn default \u003e7500 B, cross-layer shadow info, malformed FM error vs anchor SKIP, acg-ignore suppresses R02, R13a info \u003e60 bullets, R14 forbidden literal."
+}

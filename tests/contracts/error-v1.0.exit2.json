@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_config_r09_disabled",
+    "message": "R09 rules cannot be disabled or downgraded in acg.config.json."
+  }
+}

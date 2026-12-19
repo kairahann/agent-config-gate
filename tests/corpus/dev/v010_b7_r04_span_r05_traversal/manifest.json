@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b7_r04_span_r05_traversal",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  "packages/app/AGENTS.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R05"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B7 + P1-3: in-project ../shared/guide.md is clean; escaping ../../../outside.md triggers R05 error."
+}

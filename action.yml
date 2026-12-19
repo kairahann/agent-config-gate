@@ -1,0 +1,517 @@
+name: 'Agent Config Gate (acg)'
+description: 'Offline, read-only pre-merge CI gate for Google Antigravity, Claude Code, and OpenCode configurations with verified binaries, SARIF upload, and PR Budget Diff summaries.'
+branding:
+  icon: 'shield'
+  color: 'orange'
+
+inputs:
+  version:
+    description: 'Release tag to download and verify (e.g. v1.0.0). Ignored when binary-path is set.'
+    required: false
+    default: 'v1.0.0'
+  project:
+    description: 'Project directory relative to the repository root or absolute path.'
+    required: false
+    default: '.'
+  runtime:
+    description: 'Target runtime profile: auto, antigravity, claude, or opencode.'
+    required: false
+    default: 'auto'
+  runtime-profile:
+    description: 'Optional runtime profile override (e.g. antigravity-2026.12-eager).'
+    required: false
+    default: ''
+  scope:
+    description: 'Scan scope: project, effective, or user.'
+    required: false
+    default: 'project'
+  config:
+    description: 'Optional path to a trusted out-of-band acg.config.json.'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Failure threshold for acg check: error or warn.'
+    required: false
+    default: 'error'
+  skip-policy:
+    description: 'Non-security skip exit policy: ignore, warn, or fail.'
+    required: false
+    default: 'warn'
+  scan-examples:
+    description: 'Raise R09a findings inside closed Markdown fences from warn to error.'
+    required: false
+    default: 'true'
+  no-path-probe:
+    description: 'Skip PATH/PATHEXT probing for MCP servers (recommended in CI).'
+    required: false
+    default: 'true'
+  no-mcp:
+    description: 'Skip R04 MCP overhead/probing (R09 still scans MCP files).'
+    required: false
+    default: 'false'
+  allow-empty:
+    description: 'Allow 100% skipped inputs in acg check without exiting 2.'
+    required: false
+    default: 'false'
+  sarif-file:
+    description: 'Output path for the SARIF 2.1.0 report.'
+    required: false
+    default: 'acg.sarif'
+  upload-sarif:
+    description: 'Upload SARIF to Code Scanning (same-repo PRs) or workflow artifact (fork PRs).'
+    required: false
+    default: 'false'
+  summary:
+    description: 'Write the Markdown report (including PR Budget Diff when compare-base is true) to GITHUB_STEP_SUMMARY.'
+    required: false
+    default: 'true'
+  compare-base:
+    description: 'On pull_request events, scan the base branch in a temporary git worktree and compare the PR head against it.'
+    required: false
+    default: 'false'
+  comment:
+    description: 'Post or update one sticky PR comment on same-repo pull requests (requires pull-requests: write).'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed acg binary (skips download and attestation verify).'
+    required: false
+    default: ''
+  token:
+    description: 'GitHub token for gh attestation verify and optional PR comments.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: 'Exit code returned by acg check (0 = pass, 1 = policy/security failure, 2 = error).'
+    value: ${{ steps.run.outputs.exit-code }}
+  sarif-file:
+    description: 'Path to the generated SARIF 2.1.0 file (empty if not generated).'
+    value: ${{ steps.run.outputs.sarif-file }}
+  sarif-ready:
+    description: 'true when acg check completed with exit 0 or 1 and wrote a non-empty SARIF file.'
+    value: ${{ steps.run.outputs.sarif-ready }}
+  report-ready:
+    description: 'true when acg check completed with exit 0 or 1 (even if sarif-file is empty).'
+    value: ${{ steps.run.outputs.report-ready }}
+  markdown-file:
+    description: 'Path to the generated Markdown report file (empty if not generated).'
+    value: ${{ steps.run.outputs.markdown-file }}
+  prefix-bytes:
+    description: 'Modeled startup prefix bytes on the evaluated head.'
+    value: ${{ steps.run.outputs.prefix-bytes }}
+  prefix-delta-bytes:
+    description: 'Signed prefix byte delta vs. base when compare-base succeeded.'
+    value: ${{ steps.run.outputs.prefix-delta-bytes }}
+  findings-added:
+    description: 'Number of new findings introduced relative to base.'
+    value: ${{ steps.run.outputs.findings-added }}
+  findings-removed:
+    description: 'Number of findings removed relative to base.'
+    value: ${{ steps.run.outputs.findings-removed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install and verify acg binary
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BINARY_PATH: ${{ inputs.binary-path }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+
+        if [ -n "${INPUT_BINARY_PATH}" ]; then
+          case "${INPUT_BINARY_PATH}" in
+            *$'\n'*|*$'\r'*) echo "::error::binary-path must not contain newlines."; exit 2 ;;
+          esac
+          if [ ! -f "${INPUT_BINARY_PATH}" ] || [ ! -x "${INPUT_BINARY_PATH}" ]; then
+            echo "::error::binary-path '${INPUT_BINARY_PATH}' does not exist or is not executable."
+            exit 2
+          fi
+          printf 'bin=%s\n' "${INPUT_BINARY_PATH}" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        if [[ ! "${INPUT_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid version '${INPUT_VERSION}'. Expected semver tag like v1.0.0."
+          exit 2
+        fi
+
+        os="$(uname -s)"
+        arch="$(uname -m)"
+        hash_tool="sha256sum"
+        case "${os}" in
+          Linux)
+            case "${arch}" in
+              x86_64)        bin_name="acg-x86_64-unknown-linux-musl" ;;
+              aarch64|arm64) bin_name="acg-aarch64-unknown-linux-musl" ;;
+              *) echo "::error::Unsupported Linux architecture: ${arch}"; exit 2 ;;
+            esac
+            ;;
+          Darwin)
+            hash_tool="shasum"
+            case "${arch}" in
+              arm64|aarch64) bin_name="acg-aarch64-apple-darwin" ;;
+              x86_64)        bin_name="acg-x86_64-apple-darwin" ;;
+              *) echo "::error::Unsupported macOS architecture: ${arch}"; exit 2 ;;
+            esac
+            ;;
+          MINGW*|MSYS*|CYGWIN*)
+            case "${arch}" in
+              x86_64) bin_name="acg-x86_64-pc-windows-msvc.exe" ;;
+              *) echo "::error::Unsupported Windows architecture: ${arch}"; exit 2 ;;
+            esac
+            ;;
+          *)
+            echo "::error::Unsupported operating system: ${os}"
+            exit 2
+            ;;
+        esac
+
+        dl_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-bin.XXXXXX")"
+        base_url="https://github.com/kairahann/agent-config-gate/releases/download/${INPUT_VERSION}"
+        curl --proto '=https' --tlsv1.2 -fsSL "${base_url}/${bin_name}" -o "${dl_dir}/${bin_name}"
+        curl --proto '=https' --tlsv1.2 -fsSL "${base_url}/SHA256SUMS" -o "${dl_dir}/SHA256SUMS"
+
+        (
+          cd "${dl_dir}"
+          gh attestation verify "${bin_name}" --repo kairahann/agent-config-gate
+          entry=$(LC_ALL=C awk -v bin="${bin_name}" '
+            length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ && $0 == $1 "  " bin { line = $0; n++ }
+            END { if (n != 1) exit 1; print line }
+          ' SHA256SUMS)
+          if [ "${hash_tool}" = "shasum" ]; then
+            printf '%s\n' "${entry}" | shasum -a 256 -c -
+          else
+            printf '%s\n' "${entry}" | sha256sum -c -
+          fi
+        )
+
+        chmod +x "${dl_dir}/${bin_name}"
+        printf 'bin=%s\n' "${dl_dir}/${bin_name}" >> "${GITHUB_OUTPUT}"
+
+    - name: Run acg policy gate
+      id: run
+      shell: bash
+      env:
+        ACG_BIN: ${{ steps.install.outputs.bin }}
+        INPUT_PROJECT: ${{ inputs.project }}
+        INPUT_RUNTIME: ${{ inputs.runtime }}
+        INPUT_RUNTIME_PROFILE: ${{ inputs.runtime-profile }}
+        INPUT_SCOPE: ${{ inputs.scope }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SKIP_POLICY: ${{ inputs.skip-policy }}
+        INPUT_SCAN_EXAMPLES: ${{ inputs.scan-examples }}
+        INPUT_NO_PATH_PROBE: ${{ inputs.no-path-probe }}
+        INPUT_NO_MCP: ${{ inputs.no-mcp }}
+        INPUT_ALLOW_EMPTY: ${{ inputs.allow-empty }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_COMPARE_BASE: ${{ inputs.compare-base }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        set -euo pipefail
+
+        require_bool() {
+          local name="$1"
+          local val="$2"
+          case "${val}" in
+            true|false) ;;
+            *) echo "::error::Invalid boolean input '${name}': expected true or false."; exit 2 ;;
+          esac
+        }
+
+        case "${INPUT_RUNTIME}" in
+          auto|antigravity|claude|opencode) ;;
+          *) echo "::error::Invalid runtime '${INPUT_RUNTIME}'."; exit 2 ;;
+        esac
+        if [ -n "${INPUT_RUNTIME_PROFILE}" ]; then
+          case "${INPUT_RUNTIME_PROFILE}" in
+            antigravity-2026.12|antigravity-2026.12-eager|claude-2026.12|opencode-2026.12) ;;
+            *) echo "::error::Invalid runtime-profile '${INPUT_RUNTIME_PROFILE}'."; exit 2 ;;
+          esac
+        fi
+        case "${INPUT_SCOPE}" in
+          project|effective|user) ;;
+          *) echo "::error::Invalid scope '${INPUT_SCOPE}'."; exit 2 ;;
+        esac
+        case "${INPUT_FAIL_ON}" in
+          error|warn) ;;
+          *) echo "::error::Invalid fail-on '${INPUT_FAIL_ON}'."; exit 2 ;;
+        esac
+        case "${INPUT_SKIP_POLICY}" in
+          ignore|warn|fail) ;;
+          *) echo "::error::Invalid skip-policy '${INPUT_SKIP_POLICY}'."; exit 2 ;;
+        esac
+
+        require_bool "scan-examples" "${INPUT_SCAN_EXAMPLES}"
+        require_bool "no-path-probe" "${INPUT_NO_PATH_PROBE}"
+        require_bool "no-mcp" "${INPUT_NO_MCP}"
+        require_bool "allow-empty" "${INPUT_ALLOW_EMPTY}"
+        require_bool "upload-sarif" "${INPUT_UPLOAD_SARIF}"
+        require_bool "summary" "${INPUT_SUMMARY}"
+        require_bool "compare-base" "${INPUT_COMPARE_BASE}"
+        require_bool "comment" "${INPUT_COMMENT}"
+
+        case "${INPUT_SARIF_FILE}" in
+          *$'\n'*|*$'\r'*) echo "::error::sarif-file must not contain newlines."; exit 2 ;;
+        esac
+
+        tmp_root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-action.XXXXXX")"
+        base_wt=""
+        cleanup() {
+          if [ -n "${base_wt}" ] && [ -d "${base_wt}" ]; then
+            git worktree remove --force "${base_wt}" >/dev/null 2>&1 || true
+          fi
+          rm -rf "${tmp_root}"
+        }
+        trap cleanup EXIT
+
+        common_args=(
+          --project "${INPUT_PROJECT}"
+          --runtime "${INPUT_RUNTIME}"
+          --scope "${INPUT_SCOPE}"
+        )
+        scan_base_args=(
+          --runtime "${INPUT_RUNTIME}"
+          --scope "${INPUT_SCOPE}"
+        )
+        if [ -n "${INPUT_RUNTIME_PROFILE}" ]; then
+          common_args+=(--runtime-profile "${INPUT_RUNTIME_PROFILE}")
+          scan_base_args+=(--runtime-profile "${INPUT_RUNTIME_PROFILE}")
+        fi
+        if [ -n "${INPUT_CONFIG}" ]; then
+          common_args+=(--config "${INPUT_CONFIG}")
+          scan_base_args+=(--config "${INPUT_CONFIG}")
+        fi
+        if [ "${INPUT_SCAN_EXAMPLES}" = "true" ]; then
+          common_args+=(--scan-examples)
+          scan_base_args+=(--scan-examples)
+        fi
+        if [ "${INPUT_NO_PATH_PROBE}" = "true" ]; then
+          common_args+=(--no-path-probe)
+          scan_base_args+=(--no-path-probe)
+        fi
+        if [ "${INPUT_NO_MCP}" = "true" ]; then
+          common_args+=(--no-mcp)
+          scan_base_args+=(--no-mcp)
+        fi
+
+        check_args=("${common_args[@]}" --fail-on "${INPUT_FAIL_ON}" --skip-policy "${INPUT_SKIP_POLICY}")
+        if [ "${INPUT_ALLOW_EMPTY}" = "true" ]; then
+          check_args+=(--allow-empty)
+        fi
+
+        if [ "${INPUT_COMPARE_BASE}" = "true" ]; then
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_REF}" ]; then
+            normalized_proj="${INPUT_PROJECT//\\//}"
+            if [[ "${normalized_proj}" == /* || "${normalized_proj}" =~ ^[A-Za-z]: ]]; then
+              echo "::warning::compare-base requires a repository-relative project path (got '${INPUT_PROJECT}'); skipping PR Budget Diff."
+            elif [[ "/${normalized_proj}/" == *"/../"* ]]; then
+              echo "::warning::project path '${INPUT_PROJECT}' contains '..'; skipping PR Budget Diff to avoid escaping base worktree."
+            else
+              base_ref_ref="origin/${BASE_REF}"
+              if ! git rev-parse --verify --quiet "${base_ref_ref}^{commit}" >/dev/null; then
+                git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" >/dev/null 2>&1 || true
+              fi
+              if git rev-parse --verify --quiet "${base_ref_ref}^{commit}" >/dev/null; then
+                base_wt="${tmp_root}/base-worktree"
+                if git worktree add --detach "${base_wt}" "${base_ref_ref}^{commit}" >/dev/null 2>&1; then
+                  base_proj="${base_wt}/${normalized_proj}"
+                  if [ -d "${base_proj}" ]; then
+                    base_json="${tmp_root}/acg-base.json"
+                    if "${ACG_BIN}" scan --project "${base_proj}" "${scan_base_args[@]}" --format json --save "${base_json}" >/dev/null; then
+                      if [ -s "${base_json}" ] && ! grep -Eq '^  "reportTruncated":' "${base_json}"; then
+                        check_args+=(--compare "${base_json}")
+                      else
+                        echo "::warning::Base baseline was empty or truncated; skipping PR Budget Diff."
+                      fi
+                    else
+                      echo "::warning::Failed to scan base ref '${BASE_REF}'; skipping PR Budget Diff."
+                    fi
+                  else
+                    echo "::warning::Project directory '${INPUT_PROJECT}' did not exist on base ref '${BASE_REF}'; skipping PR Budget Diff."
+                  fi
+                else
+                  echo "::warning::Unable to create git worktree for '${base_ref_ref}'; skipping PR Budget Diff."
+                fi
+              else
+                echo "::warning::Base ref '${base_ref_ref}' not available (check actions/checkout fetch-depth or credentials); skipping PR Budget Diff."
+              fi
+            fi
+          else
+            echo "compare-base is enabled, skipping diff because event is '${EVENT_NAME}'."
+          fi
+        fi
+
+        sarif_out="${INPUT_SARIF_FILE}"
+        md_out="${RUNNER_TEMP:-/tmp}/acg-report.md"
+        json_out="${RUNNER_TEMP:-/tmp}/acg-report.json"
+
+        if [ -n "${sarif_out}" ]; then
+          sarif_dir="$(dirname "${sarif_out}")"
+          if ! mkdir -p "${sarif_dir}"; then
+            echo "::error::Unable to create directory '${sarif_dir}' for sarif-file '${sarif_out}'."
+            exit 2
+          fi
+          sarif_tmp="${tmp_root}/acg-sarif.out"
+        fi
+
+        set +e
+        if [ -n "${sarif_out}" ]; then
+          "${ACG_BIN}" check "${check_args[@]}" --format sarif > "${sarif_tmp}"
+          ec=$?
+        else
+          "${ACG_BIN}" check "${check_args[@]}" --format json > "${json_out}"
+          ec=$?
+        fi
+        set -e
+
+        printf 'exit-code=%s\n' "${ec}" >> "${GITHUB_OUTPUT}"
+
+        if [ "${ec}" -eq 0 ] || [ "${ec}" -eq 1 ]; then
+          printf 'report-ready=true\n' >> "${GITHUB_OUTPUT}"
+          if [ -n "${sarif_out}" ] && [ -s "${sarif_tmp}" ]; then
+            cp "${sarif_tmp}" "${sarif_out}"
+            printf 'sarif-ready=true\n' >> "${GITHUB_OUTPUT}"
+            printf 'sarif-file=%s\n' "${sarif_out}" >> "${GITHUB_OUTPUT}"
+            "${ACG_BIN}" check "${check_args[@]}" --format json > "${json_out}" || true
+          else
+            printf 'sarif-ready=false\n' >> "${GITHUB_OUTPUT}"
+            printf 'sarif-file=\n' >> "${GITHUB_OUTPUT}"
+          fi
+
+          "${ACG_BIN}" check "${check_args[@]}" --format pretty --color never || true
+          "${ACG_BIN}" check "${check_args[@]}" --format markdown > "${md_out}" || true
+          printf 'markdown-file=%s\n' "${md_out}" >> "${GITHUB_OUTPUT}"
+
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          if [ -n "${PY}" ] && [ -s "${json_out}" ]; then
+            "${PY}" - "${json_out}" "${GITHUB_OUTPUT}" <<'PYEOF'
+        import json, pathlib, sys
+        data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+        budget = data.get("budget") or {}
+        cmp_data = data.get("compare") or {}
+        lines = [
+            f"prefix-bytes={budget.get('modeledPrefixBytes', '')}",
+            f"prefix-delta-bytes={cmp_data.get('modeledPrefixBytesDelta', '')}",
+            f"findings-added={cmp_data.get('findingsAdded', '')}",
+            f"findings-removed={cmp_data.get('findingsRemoved', '')}",
+        ]
+        with pathlib.Path(sys.argv[2]).open("a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        PYEOF
+          fi
+
+          if [ "${INPUT_SUMMARY}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "${md_out}" ]; then
+            if [ "${ec}" -eq 0 ]; then
+              printf '**Status:** `PASS` (`exit 0`)\n\n' >> "${GITHUB_STEP_SUMMARY}"
+            else
+              printf '**Status:** `MERGE BLOCKED` (`exit 1`)\n\n' >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            cat "${md_out}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+        else
+          printf 'report-ready=false\n' >> "${GITHUB_OUTPUT}"
+          printf 'sarif-ready=false\n' >> "${GITHUB_OUTPUT}"
+          printf 'sarif-file=\n' >> "${GITHUB_OUTPUT}"
+          printf 'markdown-file=\n' >> "${GITHUB_OUTPUT}"
+        fi
+
+        exit "${ec}"
+
+    - name: Post or update sticky PR comment (same-repo PRs)
+      if: always() && inputs.comment == 'true' && steps.run.outputs.report-ready == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        MD_FILE: ${{ steps.run.outputs.markdown-file }}
+        EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        INPUT_RUNTIME: ${{ inputs.runtime }}
+      run: |
+        set -euo pipefail
+        if [ -z "${MD_FILE}" ] || [ ! -s "${MD_FILE}" ]; then
+          echo "::warning::No Markdown report available; skipping PR comment."
+          exit 0
+        fi
+        if [ "${INPUT_RUNTIME}" = "auto" ]; then
+          marker="<!-- agent-config-gate-pr-comment -->"
+        else
+          marker="<!-- agent-config-gate-pr-comment:${INPUT_RUNTIME} -->"
+        fi
+        PY=""
+        for cand in python3 python; do
+          if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+            PY="${cand}"
+            break
+          fi
+        done
+        if [ -z "${PY}" ]; then
+          echo "::warning::Python interpreter not found; skipping PR comment."
+          exit 0
+        fi
+        payload="$(mktemp "${RUNNER_TEMP:-/tmp}/acg-comment.XXXXXX.json")"
+        comments_file="$(mktemp "${RUNNER_TEMP:-/tmp}/acg-comments.XXXXXX.json")"
+        trap 'rm -f "${payload}" "${comments_file}"' EXIT
+        "${PY}" - "${MD_FILE}" "${EXIT_CODE}" "${marker}" "${payload}" <<'PYEOF'
+        import json, pathlib, sys
+        md = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+        ec = sys.argv[2]
+        marker = sys.argv[3]
+        status = "PASS (`exit 0`)" if ec == "0" else "MERGE BLOCKED (`exit 1`)"
+        body = f"{marker}\n**Status:** {status}\n\n{md}"
+        if len(body) > 65000:
+            body = body[:64900] + "\n\n_(truncated to fit GitHub comment limit)_"
+        pathlib.Path(sys.argv[4]).write_text(json.dumps({"body": body}), encoding="utf-8")
+        PYEOF
+
+        gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" > "${comments_file}"
+        existing_id="$("${PY}" - "${comments_file}" "${marker}" <<'PYEOF'
+        import json, pathlib, sys
+        pages = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+        marker = sys.argv[2]
+        for page in pages:
+            for item in page if isinstance(page, list) else []:
+                user = item.get("user") or {}
+                if user.get("login") != "github-actions[bot]" and user.get("type") != "Bot":
+                    continue
+                body = item.get("body") or ""
+                if marker in body:
+                    print(item["id"])
+                    raise SystemExit(0)
+        PYEOF
+        )"
+        if [ -n "${existing_id}" ]; then
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing_id}" --input "${payload}" >/dev/null
+        else
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --input "${payload}" >/dev/null
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning (same-repo PRs)
+      if: always() && inputs.upload-sarif == 'true' && steps.run.outputs.sarif-ready == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: ${{ steps.run.outputs.sarif-file }}
+        category: acg-${{ inputs.runtime }}
+
+    - name: Upload SARIF artifact (fork PRs)
+      if: always() && inputs.upload-sarif == 'true' && steps.run.outputs.sarif-ready == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: acg-sarif-${{ inputs.runtime }}
+        path: ${{ steps.run.outputs.sarif-file }}

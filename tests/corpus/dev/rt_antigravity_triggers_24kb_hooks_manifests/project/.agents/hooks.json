@@ -1,0 +1,1 @@
+{"lint":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"./scripts/missing-hook.sh"}]}]}}

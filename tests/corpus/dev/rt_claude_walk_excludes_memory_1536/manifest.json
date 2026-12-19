@@ -1,0 +1,51 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "rt_claude_walk_excludes_memory_1536",
+    "split":  "dev",
+    "kind":  "runtime",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".claude/skills/longdesc/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R06"
+                             },
+                             {
+                                 "file":  ".claude/skills/longdesc/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R12b"
+                             },
+                             {
+                                 "file":  ".claude/skills/deadskill/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R11"
+                             },
+                             {
+                                 "file":  ".claude/settings.json",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R13b"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "Claude matrix: recursive rules with flow list {a,b}, claudeMdExcludes, 1536-char R12b warn, dead R11, ${CLAUDE_PROJECT_DIR} R13b, HTML comment strip, alwaysLoad MCP."
+}

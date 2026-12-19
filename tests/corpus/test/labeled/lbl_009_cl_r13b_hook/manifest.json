@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "lbl_009_cl_r13b_hook",
+    "split":  "test",
+    "kind":  "labeled",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R13b"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out labeled case lbl_009_cl_r13b_hook."
+}

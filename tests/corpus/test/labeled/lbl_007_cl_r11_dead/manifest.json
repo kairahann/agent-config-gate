@@ -1,0 +1,32 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "lbl_007_cl_r11_dead",
+    "split":  "test",
+    "kind":  "labeled",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R11"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-stratified-independent-v8",
+    "license":  "MIT",
+    "notes":  "Frozen held-out labeled case lbl_007_cl_r11_dead."
+}

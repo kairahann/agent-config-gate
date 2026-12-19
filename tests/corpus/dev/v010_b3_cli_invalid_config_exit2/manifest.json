@@ -1,0 +1,30 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b3_cli_invalid_config_exit2",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe",
+                     "--config",
+                     "trusted-config.json"
+                 ],
+    "expectedCheckExit":  2,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B3: invalid config key or R09 disable exits 2."
+}

@@ -1,0 +1,8 @@
+{
+  "instructions": [
+    "https://rules.example.org/base.md?token=REMOTE_URL_SECRET_4141#top"
+  ],
+  "permissions": [
+    { "action": "skill", "resource": "hidden/*", "effect": "deny" }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0",
+  "toolVersion": "1.0.0",
+  "runtime": "antigravity",
+  "runtimeProfile": "antigravity-2026.12",
+  "pathBase": "project",
+  "completeness": "complete",
+  "unmeasuredSources": [],
+  "skips": [],
+  "suppressedCount": 0,
+  "budget": {
+    "modeledPrefixBytes": 8420,
+    "normalizedFmBytes": 180,
+    "rawFileBytes": 8500,
+    "ruleBytes": 8240,
+    "importBytes": 0,
+    "activeSkillModeledBytes": 180,
+    "agentModeledBytes": 0,
+    "onDemandBodyBytes": 600,
+    "estTotalSaveBytes": 920,
+    "estOnDemandSaveBytes": 140,
+    "mcpConfiguredActiveCount": 0,
+    "mcpDeferredByDefault": true,
+    "mcpStaticEstTokenRange": [0, 0]
+  },
+  "scenarios": {
+    "proxyTokenizer": "bytes/4",
+    "coldProxyTokensPerTurn": 2105,
+    "windowTokensScenario": 200000,
+    "windowPercentScenario": 1.0525
+  },
+  "findings": [
+    {
+      "ruleId": "R01",
+      "fingerprint": "1234567890abcdef",
+      "severity": "warn",
+      "category": "budget",
+      "layer": "project",
+      "file": null,
+      "range": null,
+      "relatedLocations": [
+        {
+          "file": "AGENTS.md",
+          "range": null,
+          "message": "Contributor: 8240 modeled bytes"
+        }
+      ],
+      "matchedBytes": 8420,
+      "estSaveBytes": 920,
+      "savingsScope": "prefix",
+      "message": "Modeled startup prefix (8420 B) exceeds policy-default budget (7500 B).",
+      "suggestion": "Move verbose reference sections out of always-on rules into on-demand skills or references/.",
+      "suppressed": false
+    }
+  ],
+  "compare": {
+    "baselineFile": "baseline.json",
+    "baselineSchemaVersion": "1.0",
+    "modeledPrefixBytesDelta": 420,
+    "findingsAdded": 1,
+    "findingsRemoved": 0,
+    "findingsPersisted": 0,
+    "dailyProxyTokensDelta": 8400
+  }
+}

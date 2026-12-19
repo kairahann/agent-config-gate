@@ -1,0 +1,33 @@
+{
+  "mcp": {
+    "servers": {
+      "srv-bad": {
+        "command": ["node", "srv.js"],
+        "args": ["--api-key", "cli_arg_secret_4422"],
+        "url": "https://svc:url_pass_6633@mcp.internal.test/v1?api_key=query_tok_8899",
+        "environment": {
+          "API_TOKEN": "${REAL_TOK:-secret_default_7711}",
+          "apiKey": "camel_secret_3355",
+          "SAFE_FILE_TOKEN": "{file:~/.secrets/token}",
+          "SAFE_ENV_TOKEN": "{env:MY_TOKEN}",
+          "SAFE_REF_KEY": "${MY_API_KEY}",
+          "MAX_TOKENS": "4096",
+          "TOKENIZERS_PARALLELISM": "false",
+          "KEYBOARD_LAYOUT": "tr-q",
+          "BYPASS_CACHE": "true",
+          "AUTHOR": "team-core",
+          "NODE_ENV": "production",
+          "PORT": "8080",
+          "TLS_KEY_PATH": "/etc/ssl/private/app.pem"
+        },
+        "headers": {
+          "Authorization": "Bearer hardcoded_bearer_9182"
+        },
+        "oauth": {
+          "client_id": "public-client-1",
+          "client_secret": "oauth_secret_5544"
+        }
+      }
+    }
+  }
+}

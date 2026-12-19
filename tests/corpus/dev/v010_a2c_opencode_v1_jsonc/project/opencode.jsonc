@@ -1,0 +1,9 @@
+{
+  // V1 JSONC config with comments and trailing comma
+  "mcp": {
+    "local-docs": {
+      "command": ["node", "server.js"],
+      "enabled": true,
+    }, /* block comment */
+  },
+}

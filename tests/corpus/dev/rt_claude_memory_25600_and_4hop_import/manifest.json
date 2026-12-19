@@ -1,0 +1,38 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "rt_claude_memory_25600_and_4hop_import",
+    "split":  "dev",
+    "kind":  "runtime",
+    "runtime":  "claude",
+    "scope":  "effective",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R01"
+                             },
+                             {
+                                 "file":  "user/projects/demo/memory/MEMORY.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R02"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "Claude: MEMORY.md \u003e 25,600 B truncates at 25 KiB / 200 lines; @import follows max 4 recursive hops and skips hop 5."
+}

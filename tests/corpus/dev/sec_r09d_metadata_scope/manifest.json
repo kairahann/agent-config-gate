@@ -1,0 +1,40 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_r09d_metadata_scope",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".agents/skills/poisoned/SKILL.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R09d"
+                             }
+                         ],
+    "forbiddenFindings":  [
+                              {
+                                  "file":  "AGENTS.md",
+                                  "ruleId":  "R09d"
+                              },
+                              {
+                                  "file":  ".agents/mcp_config.json",
+                                  "ruleId":  "R09d"
+                              }
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-4: R09d warns on SKILL.md metadata phrase; ignores fenced docs and .mcp.json."
+}

@@ -1,0 +1,35 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "rt_opencode_v2_dotdir_hide_remote",
+    "split":  "dev",
+    "kind":  "runtime",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R03"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+                          {
+                              "code":  "incomplete_remote_instructions",
+                              "securityRelevant":  false
+                          }
+                      ],
+    "canaryStrings":  [
+                          "REMOTE_URL_SECRET_4141"
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "OpenCode matrix: .opencode/ layout, .claude/.agents cross-tool mirror info, 4 hide mechanisms, stripped remote URL SKIP."
+}

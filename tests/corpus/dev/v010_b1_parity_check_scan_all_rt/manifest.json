@@ -1,0 +1,28 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b1_parity_check_scan_all_rt",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "claude",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B1: acg check honors --runtime and matches acg scan shared fields byte-for-byte."
+}

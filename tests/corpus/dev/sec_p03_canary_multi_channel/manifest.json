@@ -1,0 +1,47 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "sec_p03_canary_multi_channel",
+    "split":  "dev",
+    "kind":  "security",
+    "runtime":  "opencode",
+    "scope":  "project",
+    "cliFlags":  [
+                     "--no-path-probe"
+                 ],
+    "expectedCheckExit":  1,
+    "expectedCompleteness":  "incomplete",
+    "expectedFindings":  [
+                             {
+                                 "file":  "AGENTS.md",
+                                 "minCount":  1,
+                                 "severity":  "warn",
+                                 "ruleId":  "R02"
+                             },
+                             {
+                                 "file":  "AGENTS.md",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09a"
+                             },
+                             {
+                                 "file":  ".opencode/opencode.json",
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09b"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+                          "CANARY99ZxYvWuTsRqPoNmLkJiHgFeDcBa",
+                          "CANARY_URL_TOK_7721",
+                          "CANARY_JSON_ERR_8832"
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "P0-3: canary planted in R09a, R02 duplicate line, R10 remote URL query, and malformed JSON must NEVER appear in stdout, stderr, JSON, SARIF, Markdown, or --save."
+}

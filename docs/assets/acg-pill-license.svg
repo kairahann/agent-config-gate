@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="173" height="26" viewBox="0 0 173 26" role="img" aria-label="LICENSE: APACHE-2.0">
+  <title>LICENSE: APACHE-2.0</title>
+  <rect width="75" height="26" fill="#161618"/>
+  <rect x="75" width="98" height="26" fill="#5C6069"/>
+  <rect x="0.5" y="0.5" width="172" height="25" fill="none" stroke="#161618" stroke-opacity="0.22"/>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="700" letter-spacing="0.6" text-anchor="middle" fill="#F4F3F1">
+    <text x="37.5" y="16.8">LICENSE</text>
+    <text x="124.0" y="16.8">APACHE-2.0</text>
+  </g>
+</svg>

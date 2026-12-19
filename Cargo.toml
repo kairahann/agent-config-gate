@@ -1,0 +1,38 @@
+[package]
+name = "agent-config-gate"
+version = "1.0.0"
+edition = "2021"
+description = "Offline, read-only pre-merge CI gate for Antigravity, Claude Code, and OpenCode agent configurations"
+license = "Apache-2.0"
+repository = "https://github.com/kairahann/agent-config-gate"
+homepage = "https://github.com/kairahann/agent-config-gate"
+readme = "README.md"
+keywords = ["ai-agents", "static-analysis", "sarif", "cli", "security"]
+categories = ["command-line-utilities", "development-tools"]
+rust-version = "1.75"
+exclude = [
+    ".github/",
+    "action.yml",
+    "docs/assets/",
+    "packaging/",
+    "tests/",
+]
+
+[lib]
+name = "acg"
+path = "src/lib.rs"
+
+[[bin]]
+name = "acg"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git runs pre-commit at the worktree root. Use a locally trusted build.
+exec "${ACG_BIN:-acg}" check --project . --scope project --no-path-probe

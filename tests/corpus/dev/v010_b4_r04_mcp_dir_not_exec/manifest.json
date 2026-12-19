@@ -1,0 +1,33 @@
+{
+    "manifestVersion":  "1.0",
+    "id":  "v010_b4_r04_mcp_dir_not_exec",
+    "split":  "dev",
+    "kind":  "regression",
+    "runtime":  "antigravity",
+    "scope":  "project",
+    "cliFlags":  [
+
+                 ],
+    "expectedCheckExit":  0,
+    "expectedCompleteness":  "complete",
+    "expectedFindings":  [
+                             {
+                                 "file":  ".agents/mcp_config.json",
+                                 "minCount":  1,
+                                 "severity":  "info",
+                                 "ruleId":  "R04"
+                             }
+                         ],
+    "forbiddenFindings":  [
+
+                          ],
+    "expectedSkips":  [
+
+                      ],
+    "canaryStrings":  [
+
+                      ],
+    "origin":  "synthetic-spec-v8",
+    "license":  "MIT",
+    "notes":  "B4: directory command \".\" is flagged by R04 PATH check (when PATH probe active)."
+}
