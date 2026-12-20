@@ -1,0 +1,35 @@
+name: ACG Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+  pull-requests: write
+
+jobs:
+  acg:
+    name: Agent Config Gate (SARIF)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run Agent Config Gate
+        uses: kairahann/agent-config-gate@ef0a5f7161ed1f7ca0ba020ee075d193112ad079 # v1
+        with:
+          runtime: auto
+          scope: project
+          compare-base: true
+          comment: true
+          summary: true
+          upload-sarif: true
