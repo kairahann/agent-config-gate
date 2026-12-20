@@ -2,7 +2,6 @@ mod cross_runtime;
 mod providers;
 mod r09a;
 mod r09b;
-mod r09b_heuristics;
 mod r09c;
 mod r09d;
 

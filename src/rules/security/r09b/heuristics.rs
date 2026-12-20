@@ -1,6 +1,6 @@
 use crate::parse::markdown::percent_decode_utf8;
 
-use super::providers::PROVIDERS;
+use super::super::providers::PROVIDERS;
 
 const SUSPECT_KEY_SEGMENTS: &[&str] = &[
     "KEY",
