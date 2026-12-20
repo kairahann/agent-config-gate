@@ -59,6 +59,13 @@ pub struct CliExecution {
     pub stderr: String,
 }
 
+#[derive(Debug, Clone)]
+struct CliInvocation {
+    cli: ParsedCli,
+    out_sarif: Option<PathBuf>,
+    out_markdown: Option<PathBuf>,
+}
+
 pub fn run_with_args(args: &[OsString]) -> CliExecution {
     if let Some(first) = args.first().and_then(|a| a.to_str()) {
         if matches!(first, "--help" | "-h" | "help") {
@@ -112,9 +119,10 @@ pub fn run_with_args(args: &[OsString]) -> CliExecution {
 }
 
 fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
-    let mut cli = parse_args(args)?;
-    cli.project = fs_safe::normalize_project_root(&cli.project);
-    cli.root = cli.root.as_deref().map(fs_safe::normalize_user_root);
+    let mut inv = parse_invocation(args)?;
+    inv.cli.project = fs_safe::normalize_project_root(&inv.cli.project);
+    inv.cli.root = inv.cli.root.as_deref().map(fs_safe::normalize_user_root);
+    let cli = &inv.cli;
     let mut loaded_cfg = load_config(cli.config.as_deref(), &cli.project)?;
     if let Some(max_b) = cli.max_active_bytes {
         loaded_cfg.config.budgets.max_active_bytes = max_b;
@@ -148,14 +156,36 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
     let (outcome, scanned_paths) =
         run_engine_with_protected_paths(&engine_opts, &loaded_cfg.config, &loaded_cfg.warnings)?;
 
-    let save_target = if let Some(ref save_path) = cli.save {
-        let protected = build_protected_save_paths(&cli, &scanned_paths);
-        Some((
-            fs_safe::validate_save_target(save_path, &protected)?,
-            protected,
-        ))
+    let mut requested_outputs: Vec<(OutputFormat, &PathBuf)> = Vec::new();
+    if let Some(ref save_path) = cli.save {
+        requested_outputs.push((OutputFormat::Json, save_path));
+    }
+    if let Some(ref sarif_path) = inv.out_sarif {
+        requested_outputs.push((OutputFormat::Sarif, sarif_path));
+    }
+    if let Some(ref md_path) = inv.out_markdown {
+        requested_outputs.push((OutputFormat::Markdown, md_path));
+    }
+
+    let (protected, validated_outputs) = if requested_outputs.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
-        None
+        let protected = build_protected_save_paths(cli, &scanned_paths);
+        let mut seen_targets: BTreeSet<Vec<OsString>> = BTreeSet::new();
+        let mut validated: Vec<(OutputFormat, PathBuf)> =
+            Vec::with_capacity(requested_outputs.len());
+        for (fmt, path) in requested_outputs {
+            let resolved = fs_safe::validate_save_target(path, &protected)?;
+            let key = fs_safe::normalize_for_containment(&resolved);
+            if !seen_targets.insert(key) {
+                return Err(AppError::new(
+                    "duplicate_output_path",
+                    "Refusing to write multiple outputs to the same target path.",
+                ));
+            }
+            validated.push((fmt, resolved));
+        }
+        (protected, validated)
     };
 
     let stdout = match cli.format {
@@ -172,16 +202,26 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
         OutputFormat::Markdown => render_markdown(&outcome.report),
     };
     check_output_size(&stdout)?;
-    if let Some((target, protected)) = save_target {
-        let snapshot;
-        let json = if cli.format == OutputFormat::Json {
-            &stdout
+
+    let mut payloads: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(validated_outputs.len());
+    for (fmt, target) in validated_outputs {
+        if fmt == cli.format {
+            payloads.push((target, None));
         } else {
-            snapshot = render_json_v1(&outcome.report);
-            check_output_size(&snapshot)?;
-            &snapshot
-        };
-        fs_safe::atomic_write_utf8_protected(&target, &protected, json)?;
+            let rendered = match fmt {
+                OutputFormat::Json => render_json_v1(&outcome.report),
+                OutputFormat::Sarif => render_sarif(&outcome.report),
+                OutputFormat::Markdown => render_markdown(&outcome.report),
+                OutputFormat::Pretty => unreachable!(),
+            };
+            check_output_size(&rendered)?;
+            payloads.push((target, Some(rendered)));
+        }
+    }
+
+    for (target, owned_payload) in payloads {
+        let content = owned_payload.as_deref().unwrap_or(&stdout);
+        fs_safe::atomic_write_utf8_protected(&target, &protected, content)?;
     }
 
     Ok(CliExecution {
@@ -209,6 +249,9 @@ fn build_protected_save_paths(cli: &ParsedCli, scanned_paths: &[PathBuf]) -> Vec
     if let Some(ref r) = cli.root {
         dir_roots.push(r.clone());
         push_unique(&mut protected, &mut seen, r.clone());
+    }
+    if let Some(ref cfg_path) = cli.config {
+        push_unique(&mut protected, &mut seen, cfg_path.clone());
     }
     for rt in [Runtime::Antigravity, Runtime::Claude, Runtime::OpenCode] {
         if let Some(def_root) = default_user_config_root(rt) {
@@ -300,6 +343,10 @@ pub fn args_want_json(args: &[OsString]) -> bool {
 }
 
 pub fn parse_args(args: &[OsString]) -> Result<ParsedCli, AppError> {
+    parse_invocation(args).map(|inv| inv.cli)
+}
+
+fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
     let Some(first) = args.first() else {
         return Err(AppError::new(
             "missing_command",
@@ -353,6 +400,8 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli, AppError> {
         allow_empty: false,
     };
 
+    let mut out_sarif: Option<PathBuf> = None;
+    let mut out_markdown: Option<PathBuf> = None;
     let mut seen_flags: BTreeSet<String> = BTreeSet::new();
     let mut i = 1usize;
 
@@ -491,7 +540,33 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli, AppError> {
             }
             "--save" => {
                 let v = take_val(&mut i, inline_val, "--save")?;
+                if v.is_empty() {
+                    return Err(AppError::new(
+                        "invalid_flag_value",
+                        "Flag '--save' requires a non-empty path.",
+                    ));
+                }
                 cli.save = Some(PathBuf::from(v));
+            }
+            "--out-sarif" => {
+                let v = take_val(&mut i, inline_val, "--out-sarif")?;
+                if v.is_empty() {
+                    return Err(AppError::new(
+                        "invalid_flag_value",
+                        "Flag '--out-sarif' requires a non-empty path.",
+                    ));
+                }
+                out_sarif = Some(PathBuf::from(v));
+            }
+            "--out-markdown" => {
+                let v = take_val(&mut i, inline_val, "--out-markdown")?;
+                if v.is_empty() {
+                    return Err(AppError::new(
+                        "invalid_flag_value",
+                        "Flag '--out-markdown' requires a non-empty path.",
+                    ));
+                }
+                out_markdown = Some(PathBuf::from(v));
             }
             "--compare" => {
                 let v = take_val(&mut i, inline_val, "--compare")?;
@@ -572,7 +647,11 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli, AppError> {
         i += 1;
     }
 
-    Ok(cli)
+    Ok(CliInvocation {
+        cli,
+        out_sarif,
+        out_markdown,
+    })
 }
 
 fn reject_inline_bool(inline: Option<OsString>, flag: &str) -> Result<(), AppError> {
@@ -637,6 +716,8 @@ Options:\n\
   --color <auto|always|never>  (default: auto)\n\
   --compact                    Omit the ANSI logo in rich pretty output (or set ACG_NO_LOGO=1)\n\
   --save <PATH>                Write baseline JSON snapshot (outside protected roots)\n\
+  --out-sarif <PATH>           Write SARIF 2.1.0 report file (outside protected roots)\n\
+  --out-markdown <PATH>        Write escaped Markdown report file (outside protected roots)\n\
   --compare <PATH>             Compare against baseline JSON snapshot\n\
   --no-mcp                     Skip R04 MCP overhead/probing (R09 still scans MCP files)\n\
   --no-path-probe              Skip PATH executable probing in R04\n\

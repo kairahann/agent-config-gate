@@ -2,6 +2,14 @@
 
 All notable changes to **ACG** (Agent Config Gate, crate `agent-config-gate`, CLI `acg`) are documented in this file.
 
+## [1.0.1] - 2026-12-20
+
+### Fixed & Improved
+- **Single-pass multi-output CLI (`--out-sarif`, `--out-markdown`)**: `acg scan` and `acg check` can now write JSON (`--save`), SARIF 2.1.0 (`--out-sarif`), and Markdown (`--out-markdown`) in a single evaluation pass while reusing the `stdout` buffer when formats match. Public `acg::cli::ParsedCli` and `acg::cli::parse_args` remain SemVer-compatible via internal `CliInvocation`.
+- **Output guard hardening (`src/cli.rs`, `src/fs_safe/save.rs`)**: Protects the active `--config` path from being overwritten (without blocking `--compare X --save X`), rejects empty paths (`invalid_flag_value` / `save_guard_invalid_path`), rejects existing directories and non-regular targets pre-mkdir (`save_guard_non_regular`), rejects canonical duplicate targets (`duplicate_output_path`), and validates/renders/size-checks every output before writing any file (all-or-nothing). Generalized `--save` error messages to `output file` while keeping all `AppError.code` values unchanged.
+- **Hardened Composite GitHub Action (`action.yml`)**: Detects `--out-sarif`/`--out-markdown` support via `--help` substring match (no `pipefail` SIGPIPE) with automatic `v1.0.0` multi-call fallback, omits `--out-sarif` when `sarif-file` is empty, keeps `json_out` inside `tmp_root`, switches `md_out` (outside `tmp_root`, preserved for downstream `markdown-file` output) and sticky comment temp files to BSD/macOS-safe `mktemp -d`, tightens sticky PR comment matching to exact `github-actions[bot]` + `body.startswith(marker)`, rejects newlines in `project`/`config`, and warns on `pull_request` when `config` is relative or resolves inside `GITHUB_WORKSPACE` (Windows and Unix paths).
+- **CI smoke coverage & docs**: Added multi-OS `ci.yml` `uses: ./` smoke tests (single-pass default SARIF, empty `sarif-file`, and mocked `v1.0.0` fallback) and a Quick Start bridge link to Installation in `README.md`.
+
 ## [1.0.0] - 2026-12-19
 
 This release of `acg` (`agent-config-gate`) checks **Google Antigravity**, **Claude Code**, and **OpenCode** configurations offline. Use `scan` to inspect a report and `check` to apply a CI policy.

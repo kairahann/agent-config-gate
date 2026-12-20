@@ -112,7 +112,7 @@ fn release_documents_define_verification_integrity_and_rollback_contracts() {
     let integrity = release.split_once("## Release Integrity").unwrap().1;
     for marker in [
         "Artifact Verification",
-        "v1.0.0",
+        "v1.0.1",
         "five self-contained prebuilt binaries",
         "SHA256SUMS",
         "build provenance attestations",
@@ -422,7 +422,7 @@ fn release_opening_shows_the_decision_before_downloads() {
         "25,883",
         "7,500",
         "synthetic",
-        "v1.0.0 scope",
+        "v1.0.1 scope",
         "pre-merge CI gate",
     ] {
         assert!(opening.contains(marker), "{marker}");
@@ -669,7 +669,7 @@ fn quick_start_starts_with_an_offline_build() {
         .unwrap()
         .1;
     assert!(demo_note.contains("all-zero report") && demo_note.contains("`examples/`"));
-    assert!(readme.contains("v1.0.0"));
+    assert!(readme.contains("v1.0.1"));
     assert!(!readme.contains("pre-release code push"));
     assert!(!readme.contains("badge.svg"));
     assert!(!readme.contains("If you have repository access"));
@@ -767,20 +767,20 @@ fn readme_declares_v1_release_and_verified_install_commands() {
     assert!(!readme.contains("pre-release"));
     assert!(!readme.contains("post-release"));
     assert!(readme.contains("## Installation\n"));
-    assert!(readme.contains("**`v1.0.0`:**"));
-    assert!(readme.contains("releases/download/v1.0.0"));
+    assert!(readme.contains("**`v1.0.1`:**"));
+    assert!(readme.contains("releases/download/v1.0.1"));
     assert!(readme.contains("gh attestation verify \"${BIN}\" --repo kairahann/agent-config-gate"));
     assert!(readme.contains("sha256sum -c -") && readme.contains("shasum -a 256 -c -"));
-    assert!(readme.contains("**Install via Cargo (`v1.0.0`):**"));
+    assert!(readme.contains("**Install via Cargo (`v1.0.1`):**"));
     assert!(readme.contains(
-        "cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.0 --locked"
+        "cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.1 --locked"
     ));
     let build = readme
         .find("cargo build --offline --locked --release")
         .expect("README must show the offline source build");
     let download = readme
-        .find("releases/download/v1.0.0")
-        .expect("README must keep v1.0.0 download commands");
+        .find("releases/download/v1.0.1")
+        .expect("README must keep v1.0.1 download commands");
     assert!(build < download);
     assert!(readme.find("## Quick Start").unwrap() < readme.find("## Installation").unwrap());
 }
@@ -896,8 +896,12 @@ fn powershell_verification_blocks_fail_closed() {
 fn changelog_declares_v1_release_and_matches_r01_demotion_behavior() {
     let changelog = repo_file("CHANGELOG.md");
     assert!(
+        changelog.contains("## [1.0.1] - 2026-12-20"),
+        "CHANGELOG must mark the dated 1.0.1 release"
+    );
+    assert!(
         changelog.contains("## [1.0.0] - 2026-12-19"),
-        "CHANGELOG must mark the dated 1.0.0 release"
+        "CHANGELOG must keep the dated 1.0.0 release"
     );
     assert!(
         !changelog.contains("Unreleased") && !changelog.contains("Pre-Release Preview"),
@@ -925,15 +929,15 @@ fn security_and_release_docs_describe_v1_release_state() {
         "SECURITY.md must not carry pre-release support wording"
     );
     assert!(
-        security.contains("Official `v1.0.0` release binaries include `SHA256SUMS` and GitHub build provenance attestations"),
-        "SECURITY.md must describe v1.0.0 release artifact verification"
+        security.contains("Official `v1.0.1` release binaries include `SHA256SUMS` and GitHub build provenance attestations"),
+        "SECURITY.md must describe v1.0.1 release artifact verification"
     );
     let release = repo_file("docs/release.md");
     assert!(
-        release.contains("The `v1.0.0` release publishes five self-contained prebuilt binaries"),
-        "docs/release.md must describe the v1.0.0 release binaries"
+        release.contains("The `v1.0.1` release publishes five self-contained prebuilt binaries"),
+        "docs/release.md must describe the v1.0.1 release binaries"
     );
-    assert!(release.contains("releases/download/v1.0.0"));
+    assert!(release.contains("releases/download/v1.0.1"));
     assert!(
         release.contains("The macOS binaries")
             && release.contains("are unsigned and not notarized"),
@@ -978,12 +982,18 @@ fn composite_action_is_hardened_and_documented() {
         "require_bool \"upload-sarif\"",
         "<!-- agent-config-gate-pr-comment -->",
         "<!-- agent-config-gate-pr-comment:${INPUT_RUNTIME} -->",
-        "user.get(\"login\") != \"github-actions[bot]\" and user.get(\"type\") != \"Bot\"",
+        "user.get(\"login\") != \"github-actions[bot]\":",
+        "body.startswith(marker):",
+        "mktemp -d",
         "category: acg-${{ inputs.runtime }}",
         "name: acg-sarif-${{ inputs.runtime }}",
     ] {
         assert!(action.contains(marker), "action.yml missing {marker}");
     }
+    assert!(
+        !action.contains(".XXXXXX.json"),
+        "action.yml must not use BSD-incompatible .XXXXXX.json mktemp suffixes"
+    );
 
     // Ensure no ${{ inputs.* }} interpolation appears inside any shell run: block.
     let mut in_run = false;

@@ -12,7 +12,7 @@
   <a href="Cargo.lock"><img alt="0 external crates" src="docs/assets/acg-pill-crates.svg" /></a>
   <a href="#security-model--trust-boundaries"><img alt="Offline and read-only" src="docs/assets/acg-pill-mode.svg" /></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="docs/assets/acg-pill-license.svg" /></a>
-  <a href="https://crates.io/crates/agent-config-gate"><img alt="crates.io: v1.0.0" src="docs/assets/acg-pill-cratesio.svg" /></a>
+  <a href="https://crates.io/crates/agent-config-gate"><img alt="crates.io: v1.0.1" src="docs/assets/acg-pill-cratesio.svg" /></a>
   <a href="https://github.com/kairahann/homebrew-tap"><img alt="Homebrew: kairahann/tap" src="docs/assets/acg-pill-homebrew.svg" /></a>
   <a href="https://x.com/AgentConfigGate"><img alt="X: @AgentConfigGate" src="docs/assets/acg-pill-x.svg" /></a>
 </p>
@@ -46,11 +46,13 @@ Two examples from the [synthetic fixtures](#what-acg-catches) show what blocks a
 
 Use `scan` to inspect a report (exits `0` on completion, even with errors). Use `check` to enforce policy (exits `1` on blocking findings or security-relevant skips; `2` on config errors or all-skipped inputs without `--allow-empty`). See [What blocks a merge?](#what-blocks-a-merge). `acg` never runs hooks, scripts, or MCP servers; keep using your source-code and secret scanners.
 
-> **v1.0.0 scope:** This release checks Google Antigravity, Claude Code, and OpenCode configurations offline. Cursor, GitHub Copilot, and Codex CLI configurations are outside the three modeled profiles. See [scan scope](#what-acg-is-not).
+> **v1.0.1 scope:** This release checks Google Antigravity, Claude Code, and OpenCode configurations offline. Cursor, GitHub Copilot, and Codex CLI configurations are outside the three modeled profiles. See [scan scope](#what-acg-is-not).
 
 ---
 
 ## Quick Start
+
+For prebuilt installs via Cargo (`cargo install agent-config-gate --locked`), Homebrew (`brew install kairahann/tap/acg`), or verified release binaries, see [Installation](#installation).
 
 ### Build from source
 
@@ -84,7 +86,7 @@ The [expanded rule demo](examples/demo/README.md#expanded-rule-size) changes one
 If CI requires `acg check` to pass, both `1` and `2` block the merge. Each row assumes default flags (`--fail-on error`, `--skip-policy warn`) and only the condition shown.
 
 <p align="center">
-  <img alt="acg architecture flow: Antigravity, Claude Code, and OpenCode configs pass through the offline read-only acg v1.0.0 policy gate yielding Exit 0 Pass, Exit 1 Block with SARIF, or Exit 2 Block on config/empty errors" src="docs/assets/acg-flow-dark.png" width="100%" />
+  <img alt="acg architecture flow: Antigravity, Claude Code, and OpenCode configs pass through the offline read-only acg v1.0.1 policy gate yielding Exit 0 Pass, Exit 1 Block with SARIF, or Exit 2 Block on config/empty errors" src="docs/assets/acg-flow-dark.png" width="100%" />
 </p>
 
 | Condition | Exit | Decision |
@@ -135,7 +137,7 @@ acg check --project . --scope project --runtime claude --config /path/to/base-br
 
 ## What `acg` Catches
 
-Reproduce this synthetic `acg v1.0.0` run (`exit 1`) from the repository root against `tests/corpus/dev/rt_antigravity_triggers_24kb_hooks_manifests/project`:
+Reproduce this synthetic `acg v1.0.1` run (`exit 1`) from the repository root against `tests/corpus/dev/rt_antigravity_triggers_24kb_hooks_manifests/project`:
 
 <p align="center">
   <img alt="acg check terminal demo catching 5 errors, 2 warnings, 1 info, and 1 skip on the synthetic Antigravity fixture" src="docs/assets/acg-what-it-catches.gif" width="100%" />
@@ -149,7 +151,7 @@ Interactive TrueColor terminals render the centered `>|<` Smoke × Flame ANSI lo
 ```text
 $ acg check --project tests/corpus/dev/rt_antigravity_triggers_24kb_hooks_manifests/project --scope project --no-path-probe
 ╭────────────────────────────────────────────────────────────────────────────────╮
-│ >|< ACG v1.0.0  ·  antigravity / antigravity-2026.12       OFFLINE · READ-ONLY │
+│ >|< ACG v1.0.1  ·  antigravity / antigravity-2026.12       OFFLINE · READ-ONLY │
 ├────────────────────────────────────────────────────────────────────────────────┤
 │ Completeness: incomplete  |  Prefix: 25,883 B (~6,470 tok/turn, 3.23% window)  │
 │ Budget bar:   ███████▏█████████████████  25,883 B / 7,500 B limit              │
@@ -226,7 +228,7 @@ Run from the repository root against `tests/corpus/dev/sec_p02_runtime_spoof_and
 ```
 
 ```text
-acg v1.0.0 (claude / claude-2026.12)
+acg v1.0.1 (claude / claude-2026.12)
 Completeness: incomplete | Prefix: 14 B (~3 proxy tok/turn, 0.00% of 200000 window)
 Budget bar: [------------------------] | Rules: 14 B | Imports: 0 B | Skills: 0 B | EstSave: 0 B (on-demand: 0 B)
 Findings: 0 error, 0 warn, 0 info | Suppressed: 0 | Skips: 2
@@ -261,7 +263,7 @@ The Claude profile falls back to `AGENTS.md` at the project root only when `CLAU
 
 - **Scan scope:** Checks recognized [runtime configurations](#supported-runtimes) and supported local references, not every Markdown, JSON, or source file. Pair it with a source secret scanner.
 - **Nested discovery:** Excludes `tests/`, `fixtures/`, `examples/`, and `agents/` at the project root, plus ordinary dot-prefixed directories, selected dependency/build directories, and non-config directory links at any depth. Recognized agent directories are scanned separately. `--scan-examples` raises `R09a` inside closed Markdown fences from `warn` to `error` without changing directory discovery. See [full scope](SECURITY.md#nested-discovery).
-- **Foreign `.mcp.json` files:** Any `.mcp.json` in scope is scanned regardless of owner. In `v1.0.0`, a Codex-style `bearer_token_env_var` field triggers `R09b`; exempt known foreign files via `r09AllowlistedFiles` in a trusted `--config`. Codex CLI remains outside `v1.0.0`.
+- **Foreign `.mcp.json` files:** Any `.mcp.json` in scope is scanned regardless of owner. In `v1.0.1`, a Codex-style `bearer_token_env_var` field triggers `R09b`; exempt known foreign files via `r09AllowlistedFiles` in a trusted `--config`. Codex CLI remains outside `v1.0.1`.
 - **No billing estimate:** `proxy tok` uses `bytes / 4` (not a model tokenizer) and `EstSave` estimates removable startup-prefix bytes. Actual cost depends on provider, model, session, and caching.
 - **Not a semantic checker or auto-fixer:** Never edits files and cannot prove prose rules do not contradict each other (optional manual prompt: [docs/contradiction-audit-prompt.md](docs/contradiction-audit-prompt.md)).
 - **Not a live runtime emulator:** Does not fetch remote instructions or live MCP schemas. Inspect both `unmeasuredSources` and `skips` in JSON (remote OpenCode instructions emit `incomplete_remote_instructions` in `skips`, SARIF `toolExecutionNotifications`, and Markdown **Skips**).
@@ -281,7 +283,7 @@ The Claude profile falls back to `AGENTS.md` at the project root only when `CLAU
 
 ## Local Profiling (`scan`) vs. CI Gate (`check`)
 
-`acg` never modifies target files. Only explicit `--save <path>` writes a baseline JSON snapshot, rejecting paths inside protected project or agent config roots.
+`acg` never modifies target files. Only explicit `--save <path>`, `--out-sarif <path>`, and `--out-markdown <path>` write report files, rejecting paths inside protected project/agent config roots and the active `--config` file.
 
 - `--project` defaults to the current working directory. `scan` defaults to `--scope effective` (user + project), `check` to `--scope project`. Both default to `--turns-per-day 80` and `--window-tokens 200000`.
 - `--no-path-probe` skips `PATH`/`PATHEXT` probing for MCP servers (`R04`) — recommended in minimal CI containers.
@@ -315,7 +317,7 @@ When details are omitted, `completeness` becomes `incomplete` and `reportTruncat
 
 ## Installation
 
-**`v1.0.0`:** Prebuilt binaries are published with `SHA256SUMS` and GitHub build provenance attestations (`gh >= 2.49`; see [docs/release.md](docs/release.md)). The five self-contained binaries are static `musl` Linux (`x86_64` / `aarch64`), static-CRT Windows (`x86_64`), and macOS (`aarch64` / `x86_64`, which are unsigned and not notarized).
+**`v1.0.1`:** Prebuilt binaries are published with `SHA256SUMS` and GitHub build provenance attestations (`gh >= 2.49`; see [docs/release.md](docs/release.md)). The five self-contained binaries are static `musl` Linux (`x86_64` / `aarch64`), static-CRT Windows (`x86_64`), and macOS (`aarch64` / `x86_64`, which are unsigned and not notarized).
 
 <details>
 <summary><strong>Linux (x86_64 / ARM64) — curl + attestation + SHA-256</strong></summary>
@@ -324,7 +326,7 @@ When details are omitted, `completeness` becomes `incomplete` and `reportTruncat
 # Linux (x86_64 / ARM64)
 (
 set -euo pipefail
-BASE="https://github.com/kairahann/agent-config-gate/releases/download/v1.0.0"
+BASE="https://github.com/kairahann/agent-config-gate/releases/download/v1.0.1"
 case "$(uname -m)" in
   x86_64)        BIN="acg-x86_64-unknown-linux-musl" ;;
   aarch64|arm64) BIN="acg-aarch64-unknown-linux-musl" ;;
@@ -353,7 +355,7 @@ install -m 0755 "${BIN}" ./acg
 ```powershell
 # Windows PowerShell (x86_64) — requires GitHub CLI >= 2.49 for attestation verify
 $ErrorActionPreference = "Stop"
-$base = "https://github.com/kairahann/agent-config-gate/releases/download/v1.0.0"
+$base = "https://github.com/kairahann/agent-config-gate/releases/download/v1.0.1"
 $asset = "acg-x86_64-pc-windows-msvc.exe"
 Invoke-WebRequest "$base/$asset" -OutFile acg.exe
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
@@ -378,7 +380,7 @@ The macOS binaries are unsigned and not notarized. Verify both provenance and ch
 # macOS (Apple Silicon / Intel)
 (
 set -euo pipefail
-BASE="https://github.com/kairahann/agent-config-gate/releases/download/v1.0.0"
+BASE="https://github.com/kairahann/agent-config-gate/releases/download/v1.0.1"
 case "$(uname -m)" in
   arm64|aarch64) BIN="acg-aarch64-apple-darwin" ;;
   x86_64)        BIN="acg-x86_64-apple-darwin" ;;
@@ -407,12 +409,12 @@ brew install kairahann/tap/acg
 acg --version
 ```
 
-**Install via Cargo (`v1.0.0`):**
+**Install via Cargo (`v1.0.1`):**
 
 ```bash
 cargo install agent-config-gate --locked
 # Or from pinned git tag:
-# cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.0 --locked
+# cargo install --git https://github.com/kairahann/agent-config-gate --tag v1.0.1 --locked
 acg scan --project . --no-path-probe
 ```
 
@@ -464,7 +466,7 @@ jobs:
   acg:
     runs-on: ubuntu-latest
     env:
-      ACG_VERSION: v1.0.0
+      ACG_VERSION: v1.0.1
       ACG_BIN: acg-x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -617,7 +619,7 @@ cargo test --offline --locked --release --test scale_bench_tests -- --nocapture
 
 ## Author & Support
 
-I built `acg` as a first-year university student originally for my own AI agent setups, then open-sourced it so other developers could benefit too. `v1.0.0` is validated against offline conformance suites and a synthetic regression corpus rather than broad field deployments yet. If you want to try it safely on a real repository, start with non-blocking `acg scan` and [open an issue](https://github.com/kairahann/agent-config-gate/issues) for any bug or false positive (or use [private vulnerability reporting](SECURITY.md#reporting-a-vulnerability) for security issues). I actively monitor reports and prioritize fast, thorough fixes.
+I built `acg` as a first-year university student originally for my own AI agent setups, then open-sourced it so other developers could benefit too. `v1.0.1` is validated against offline conformance suites and a synthetic regression corpus rather than broad field deployments yet. If you want to try it safely on a real repository, start with non-blocking `acg scan` and [open an issue](https://github.com/kairahann/agent-config-gate/issues) for any bug or false positive (or use [private vulnerability reporting](SECURITY.md#reporting-a-vulnerability) for security issues). I actively monitor reports and prioritize fast, thorough fixes.
 
 If `acg` saves you time and you would like to support its maintenance and future open-source tools, you can sponsor my work on [GitHub Sponsors](https://github.com/sponsors/kairahann).
 

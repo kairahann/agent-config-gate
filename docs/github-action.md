@@ -28,7 +28,7 @@ When `compare-base: true` is set on a `pull_request` event, the action:
 
 1. Checks out the PR's base ref (`origin/${GITHUB_BASE_REF}`) in a temporary detached `git worktree` (never touching your workspace). Passing `fetch-depth: 0` to `actions/checkout` avoids an extra network fetch; on shallow checkouts, `action.yml` falls back to a depth-1 `git fetch` of `origin/${GITHUB_BASE_REF}`.
 2. Runs `acg scan --format json --save <tmp>/acg-base.json` on the base branch using the same runtime, scope, and policy flags.
-3. Runs `acg check --compare <tmp>/acg-base.json --format markdown` on the PR head.
+3. Runs a single-pass `acg check --compare <tmp>/acg-base.json --format pretty --color never --save <tmp>/acg-report.json --out-markdown <md_dir>/acg-report.md` (adding `--out-sarif <tmp>/acg-sarif.out` only when `sarif-file` is non-empty) on the PR head, falling back to multi-call mode automatically when `binary-path` points to a `v1.0.0` binary.
 4. Appends the **Baseline Diff** table to `GITHUB_STEP_SUMMARY` (works on fork PRs without extra write permissions).
 
 ### Option A: Zero-permission Step Summary (recommended, fork-safe)
@@ -55,7 +55,7 @@ jobs:
 
 ### Option B: Sticky PR Comment (same-repo PRs)
 
-Add `pull-requests: write` and set `comment: 'true'`. The action updates a single bot-authored comment (`github-actions[bot]` or `user.type == "Bot"`) marked with `<!-- agent-config-gate-pr-comment -->` for `runtime: auto`, or `<!-- agent-config-gate-pr-comment:<runtime> -->` for explicit runtimes (`antigravity`, `claude`, `opencode`), instead of spamming new comments. Fork PRs automatically skip the comment step and still get the Step Summary.
+Add `pull-requests: write` and set `comment: 'true'`. The action updates a single comment authored strictly by `github-actions[bot]` whose body starts with `<!-- agent-config-gate-pr-comment -->` for `runtime: auto`, or `<!-- agent-config-gate-pr-comment:<runtime> -->` for explicit runtimes (`antigravity`, `claude`, `opencode`), instead of spamming new comments. Custom GitHub App tokens with a different bot login post a new comment rather than editing `github-actions[bot]` comments. Fork PRs automatically skip the comment step and still get the Step Summary.
 
 ```yaml
 permissions:
@@ -149,11 +149,13 @@ For untrusted pull requests, fetch `acg.config.json` from the protected base bra
     compare-base: 'true'
 ```
 
+On `pull_request` events, if `config` is relative or resolves inside `GITHUB_WORKSPACE`, the action emits a workflow warning because an untrusted PR branch could otherwise alter non-`R09` policy settings.
+
 ## Inputs
 
 | Input | Default | Description |
 |---|---|---|
-| `version` | `v1.0.0` | Release tag to download and verify. |
+| `version` | `v1.0.1` | Release tag to download and verify. |
 | `project` | `.` | Project directory to scan. |
 | `runtime` | `auto` | `auto`, `antigravity`, `claude`, or `opencode`. |
 | `runtime-profile` | `''` | Optional runtime profile override. |
@@ -192,5 +194,5 @@ For untrusted pull requests, fetch `acg.config.json` from the protected base bra
 - Every input passed to shell scripts goes through `env:`, never direct `${{ inputs.* }}` interpolation inside `run:`.
 - `gh attestation verify` and single-line `SHA256SUMS` verification both fail closed before executing the downloaded binary.
 - Third-party actions inside `action.yml` (`upload-sarif` and `upload-artifact`) are pinned to 40-character commit SHAs.
-- Sticky PR comment lookup only updates comments authored by `github-actions[bot]` (or `user.type == "Bot"`), preventing non-bot PR commenters from capturing the sticky marker.
+- Sticky PR comment lookup only updates comments authored strictly by `github-actions[bot]` whose body starts with the exact marker (`body.startswith(marker)`), preventing non-bot or unrelated bot commenters from capturing the sticky marker.
 - Pin `kairahann/agent-config-gate` to a full commit SHA instead of `@v1` for maximum supply-chain hardening.

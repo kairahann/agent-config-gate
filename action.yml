@@ -6,9 +6,9 @@ branding:
 
 inputs:
   version:
-    description: 'Release tag to download and verify (e.g. v1.0.0). Ignored when binary-path is set.'
+    description: 'Release tag to download and verify (e.g. v1.0.1). Ignored when binary-path is set.'
     required: false
-    default: 'v1.0.0'
+    default: 'v1.0.1'
   project:
     description: 'Project directory relative to the repository root or absolute path.'
     required: false
@@ -137,7 +137,7 @@ runs:
         fi
 
         if [[ ! "${INPUT_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-          echo "::error::Invalid version '${INPUT_VERSION}'. Expected semver tag like v1.0.0."
+          echo "::error::Invalid version '${INPUT_VERSION}'. Expected semver tag like v1.0.1."
           exit 2
         fi
 
@@ -261,11 +261,31 @@ runs:
         require_bool "compare-base" "${INPUT_COMPARE_BASE}"
         require_bool "comment" "${INPUT_COMMENT}"
 
+        case "${INPUT_PROJECT}" in
+          *$'\n'*|*$'\r'*) echo "::error::project must not contain newlines."; exit 2 ;;
+        esac
+        case "${INPUT_CONFIG}" in
+          *$'\n'*|*$'\r'*) echo "::error::config must not contain newlines."; exit 2 ;;
+        esac
         case "${INPUT_SARIF_FILE}" in
           *$'\n'*|*$'\r'*) echo "::error::sarif-file must not contain newlines."; exit 2 ;;
         esac
 
+        is_abs_path() {
+          local p="$1"
+          [[ "${p}" == /* || "${p}" =~ ^[A-Za-z]:[/\\] || "${p}" == //* || "${p}" == \\\\* ]]
+        }
+
+        PY=""
+        for cand in python3 python; do
+          if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+            PY="${cand}"
+            break
+          fi
+        done
+
         tmp_root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-action.XXXXXX")"
+        md_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-md.XXXXXX")"
         base_wt=""
         cleanup() {
           if [ -n "${base_wt}" ] && [ -d "${base_wt}" ]; then
@@ -274,6 +294,57 @@ runs:
           rm -rf "${tmp_root}"
         }
         trap cleanup EXIT
+
+        resolved_config=""
+        if [ -n "${INPUT_CONFIG}" ]; then
+          if ! is_abs_path "${INPUT_CONFIG}"; then
+            resolved_config="${PWD}/${INPUT_CONFIG}"
+            if [ "${EVENT_NAME}" = "pull_request" ]; then
+              echo "::warning::config path '${INPUT_CONFIG}' is relative to the PR checkout; on untrusted pull requests fetch acg.config.json from the protected base branch outside GITHUB_WORKSPACE (e.g. runner.temp)."
+            fi
+          else
+            resolved_config="${INPUT_CONFIG}"
+            if [ "${EVENT_NAME}" = "pull_request" ]; then
+              ws_root="${GITHUB_WORKSPACE:-${PWD}}"
+              inside_ws="false"
+              if [ -n "${PY}" ]; then
+                if "${PY}" - "${resolved_config}" "${ws_root}" <<'PYEOF'
+        import os, pathlib, re, sys
+        def norm(raw):
+            s = raw.strip().replace("\\", "/")
+            m = re.match(r"^/([A-Za-z])/(.*)$", s)
+            if os.name == "nt" and m:
+                s = f"{m.group(1)}:/{m.group(2)}"
+            try:
+                p = str(pathlib.Path(s).resolve()).replace("\\", "/")
+            except OSError:
+                p = s
+            if os.name == "nt" or re.match(r"^[A-Za-z]:/", p):
+                p = p.lower()
+            return p.rstrip("/")
+        cfg = norm(sys.argv[1])
+        ws = norm(sys.argv[2])
+        raise SystemExit(0 if (ws and (cfg == ws or cfg.startswith(ws + "/"))) else 1)
+        PYEOF
+                then
+                  inside_ws="true"
+                fi
+              else
+                cfg_norm="${resolved_config//\\//}"
+                ws_norm="${ws_root//\\//}"
+                cfg_low="$(printf '%s' "${cfg_norm}" | tr '[:upper:]' '[:lower:]')"
+                ws_low="$(printf '%s' "${ws_norm}" | tr '[:upper:]' '[:lower:]')"
+                ws_low="${ws_low%/}"
+                if [ -n "${ws_low}" ] && [[ "${cfg_low}" == "${ws_low}" || "${cfg_low}" == "${ws_low}/"* ]]; then
+                  inside_ws="true"
+                fi
+              fi
+              if [ "${inside_ws}" = "true" ]; then
+                echo "::warning::config path '${INPUT_CONFIG}' resolves inside the PR workspace; on untrusted pull requests fetch acg.config.json from the protected base branch outside GITHUB_WORKSPACE (e.g. runner.temp)."
+              fi
+            fi
+          fi
+        fi
 
         common_args=(
           --project "${INPUT_PROJECT}"
@@ -288,9 +359,9 @@ runs:
           common_args+=(--runtime-profile "${INPUT_RUNTIME_PROFILE}")
           scan_base_args+=(--runtime-profile "${INPUT_RUNTIME_PROFILE}")
         fi
-        if [ -n "${INPUT_CONFIG}" ]; then
-          common_args+=(--config "${INPUT_CONFIG}")
-          scan_base_args+=(--config "${INPUT_CONFIG}")
+        if [ -n "${resolved_config}" ]; then
+          common_args+=(--config "${resolved_config}")
+          scan_base_args+=(--config "${resolved_config}")
         fi
         if [ "${INPUT_SCAN_EXAMPLES}" = "true" ]; then
           common_args+=(--scan-examples)
@@ -353,9 +424,10 @@ runs:
         fi
 
         sarif_out="${INPUT_SARIF_FILE}"
-        md_out="${RUNNER_TEMP:-/tmp}/acg-report.md"
-        json_out="${RUNNER_TEMP:-/tmp}/acg-report.json"
+        md_out="${md_dir}/acg-report.md"
+        json_out="${tmp_root}/acg-report.json"
 
+        sarif_tmp=""
         if [ -n "${sarif_out}" ]; then
           sarif_dir="$(dirname "${sarif_out}")"
           if ! mkdir -p "${sarif_dir}"; then
@@ -365,8 +437,21 @@ runs:
           sarif_tmp="${tmp_root}/acg-sarif.out"
         fi
 
+        help_text="$("${ACG_BIN}" --help 2>&1 || true)"
+        supports_multi_out="false"
+        if [[ "${help_text}" == *"--out-sarif"* && "${help_text}" == *"--out-markdown"* ]]; then
+          supports_multi_out="true"
+        fi
+
         set +e
-        if [ -n "${sarif_out}" ]; then
+        if [ "${supports_multi_out}" = "true" ]; then
+          multi_args=(--format pretty --color never --save "${json_out}" --out-markdown "${md_out}")
+          if [ -n "${sarif_out}" ]; then
+            multi_args+=(--out-sarif "${sarif_tmp}")
+          fi
+          "${ACG_BIN}" check "${check_args[@]}" "${multi_args[@]}"
+          ec=$?
+        elif [ -n "${sarif_out}" ]; then
           "${ACG_BIN}" check "${check_args[@]}" --format sarif > "${sarif_tmp}"
           ec=$?
         else
@@ -383,23 +468,20 @@ runs:
             cp "${sarif_tmp}" "${sarif_out}"
             printf 'sarif-ready=true\n' >> "${GITHUB_OUTPUT}"
             printf 'sarif-file=%s\n' "${sarif_out}" >> "${GITHUB_OUTPUT}"
-            "${ACG_BIN}" check "${check_args[@]}" --format json > "${json_out}" || true
+            if [ "${supports_multi_out}" != "true" ]; then
+              "${ACG_BIN}" check "${check_args[@]}" --format json > "${json_out}" || true
+            fi
           else
             printf 'sarif-ready=false\n' >> "${GITHUB_OUTPUT}"
             printf 'sarif-file=\n' >> "${GITHUB_OUTPUT}"
           fi
 
-          "${ACG_BIN}" check "${check_args[@]}" --format pretty --color never || true
-          "${ACG_BIN}" check "${check_args[@]}" --format markdown > "${md_out}" || true
+          if [ "${supports_multi_out}" != "true" ]; then
+            "${ACG_BIN}" check "${check_args[@]}" --format pretty --color never || true
+            "${ACG_BIN}" check "${check_args[@]}" --format markdown > "${md_out}" || true
+          fi
           printf 'markdown-file=%s\n' "${md_out}" >> "${GITHUB_OUTPUT}"
 
-          PY=""
-          for cand in python3 python; do
-            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
-              PY="${cand}"
-              break
-            fi
-          done
           if [ -n "${PY}" ] && [ -s "${json_out}" ]; then
             "${PY}" - "${json_out}" "${GITHUB_OUTPUT}" <<'PYEOF'
         import json, pathlib, sys
@@ -465,9 +547,10 @@ runs:
           echo "::warning::Python interpreter not found; skipping PR comment."
           exit 0
         fi
-        payload="$(mktemp "${RUNNER_TEMP:-/tmp}/acg-comment.XXXXXX.json")"
-        comments_file="$(mktemp "${RUNNER_TEMP:-/tmp}/acg-comments.XXXXXX.json")"
-        trap 'rm -f "${payload}" "${comments_file}"' EXIT
+        comment_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-comment.XXXXXX")"
+        payload="${comment_dir}/payload.json"
+        comments_file="${comment_dir}/comments.json"
+        trap 'rm -rf "${comment_dir}"' EXIT
         "${PY}" - "${MD_FILE}" "${EXIT_CODE}" "${marker}" "${payload}" <<'PYEOF'
         import json, pathlib, sys
         md = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -488,10 +571,10 @@ runs:
         for page in pages:
             for item in page if isinstance(page, list) else []:
                 user = item.get("user") or {}
-                if user.get("login") != "github-actions[bot]" and user.get("type") != "Bot":
+                if user.get("login") != "github-actions[bot]":
                     continue
                 body = item.get("body") or ""
-                if marker in body:
+                if body.startswith(marker):
                     print(item["id"])
                     raise SystemExit(0)
         PYEOF

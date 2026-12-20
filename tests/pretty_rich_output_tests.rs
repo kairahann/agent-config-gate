@@ -112,7 +112,10 @@ fn plain_mode_preserves_legacy_ascii_format() {
         assert!(!stdout.contains('\x1b'));
         assert!(!stdout.contains('╭'));
         assert!(!stdout.contains('▀'));
-        assert!(stdout.starts_with("acg v1.0.0 (antigravity / antigravity-2026.12)\n"));
+        assert!(stdout.starts_with(&format!(
+            "acg v{} (antigravity / antigravity-2026.12)\n",
+            env!("CARGO_PKG_VERSION")
+        )));
         assert!(stdout.contains("Budget bar: [########################]"));
     }
 }

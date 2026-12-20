@@ -73,6 +73,12 @@ pub fn is_path_within(candidate: &Path, protected_root: &Path) -> bool {
 }
 
 pub fn resolve_canonical_target(target: &Path) -> Result<PathBuf, AppError> {
+    if target.as_os_str().is_empty() {
+        return Err(AppError::new(
+            "save_guard_invalid_path",
+            "Refusing to write output file to an empty path.",
+        ));
+    }
     let mut abs = if target.is_absolute() {
         target.to_path_buf()
     } else {
@@ -99,11 +105,19 @@ pub fn resolve_canonical_target(target: &Path) -> Result<PathBuf, AppError> {
 }
 
 fn resolve_canonical_target_once(abs: &Path) -> Result<(PathBuf, bool), AppError> {
-    if fs::symlink_metadata(abs).is_ok() && matches!(is_symlink_or_junction(abs), Ok(true)) {
-        return Err(AppError::new(
-            "save_guard_symlink",
-            "Refusing to write --save target through a symlink or junction.",
-        ));
+    if let Ok(meta) = fs::symlink_metadata(abs) {
+        if matches!(is_symlink_or_junction(abs), Ok(true)) {
+            return Err(AppError::new(
+                "save_guard_symlink",
+                "Refusing to write output file through a symlink or junction.",
+            ));
+        }
+        if !meta.file_type().is_file() {
+            return Err(AppError::new(
+                "save_guard_non_regular",
+                "Refusing to write output file to an existing directory or non-regular path.",
+            ));
+        }
     }
 
     let mut tail: Vec<OsString> = Vec::new();
@@ -120,7 +134,7 @@ fn resolve_canonical_target_once(abs: &Path) -> Result<(PathBuf, bool), AppError
             _ => {
                 return Err(AppError::new(
                     "save_guard_invalid_parent",
-                    "Unable to find existing parent directory for --save path.",
+                    "Unable to find existing parent directory for output file path.",
                 ));
             }
         }
@@ -129,7 +143,7 @@ fn resolve_canonical_target_once(abs: &Path) -> Result<(PathBuf, bool), AppError
             _ => {
                 return Err(AppError::new(
                     "save_guard_invalid_parent",
-                    "Unable to find existing parent directory for --save path.",
+                    "Unable to find existing parent directory for output file path.",
                 ));
             }
         }
@@ -146,7 +160,7 @@ fn resolve_canonical_target_once(abs: &Path) -> Result<(PathBuf, bool), AppError
         if normal_count >= 2 && matches!(is_symlink_or_junction(check_anc), Ok(true)) {
             return Err(AppError::new(
                 "save_guard_symlink",
-                "Refusing to write --save through a symlinked or junction ancestor directory.",
+                "Refusing to write output file through a symlinked or junction ancestor directory.",
             ));
         }
         match check_anc.parent() {
@@ -157,7 +171,7 @@ fn resolve_canonical_target_once(abs: &Path) -> Result<(PathBuf, bool), AppError
     let mut canonical = fs::canonicalize(cur).map_err(|_| {
         AppError::new(
             "save_guard_canonicalize_failed",
-            "Failed to canonicalize parent directory for --save path.",
+            "Failed to canonicalize parent directory for output file path.",
         )
     })?;
     for part in tail.into_iter().rev() {
@@ -183,14 +197,14 @@ pub fn validate_save_target(
         if is_path_within(&resolved, &abs_lex) {
             return Err(AppError::new(
                 "save_guard_protected_root",
-                "Refusing to write --save output inside a protected configuration or project root.",
+                "Refusing to write output file inside a protected configuration or project root.",
             ));
         }
         if let Ok(canon_root) = fs::canonicalize(root).or_else(|_| resolve_canonical_target(root)) {
             if is_path_within(&resolved, &canon_root) {
                 return Err(AppError::new(
                     "save_guard_protected_root",
-                    "Refusing to write --save output inside a protected configuration or project root.",
+                    "Refusing to write output file inside a protected configuration or project root.",
                 ));
             }
         }
@@ -214,13 +228,16 @@ pub fn atomic_write_utf8_protected(
     } else {
         resolve_canonical_target(target)?
     };
-    let parent = resolved
-        .parent()
-        .ok_or_else(|| AppError::new("save_write_failed", "Save path has no parent directory."))?;
+    let parent = resolved.parent().ok_or_else(|| {
+        AppError::new(
+            "save_write_failed",
+            "Output file path has no parent directory.",
+        )
+    })?;
     fs::create_dir_all(parent).map_err(|_| {
         AppError::new(
             "save_write_failed",
-            "Failed to create parent directory for --save.",
+            "Failed to create parent directory for output file.",
         )
     })?;
     if !protected_roots.is_empty() {
@@ -229,7 +246,7 @@ pub fn atomic_write_utf8_protected(
     if matches!(is_symlink_or_junction(parent), Ok(true)) {
         return Err(AppError::new(
             "save_guard_symlink",
-            "Refusing to write --save through a symlinked parent directory.",
+            "Refusing to write output file through a symlinked parent directory.",
         ));
     }
     let nanos = SystemTime::now()
@@ -257,7 +274,7 @@ pub fn atomic_write_utf8_protected(
         let _ = fs::remove_file(&tmp_path);
         return Err(AppError::new(
             "save_write_failed",
-            "Failed to write temporary --save snapshot.",
+            "Failed to write temporary output file.",
         ));
     }
 
@@ -265,7 +282,7 @@ pub fn atomic_write_utf8_protected(
         let _ = fs::remove_file(&tmp_path);
         return Err(AppError::new(
             "save_guard_protected_root",
-            "Refusing to write --save output inside a protected root (concurrent path change).",
+            "Refusing to write output file inside a protected root (concurrent path change).",
         ));
     }
 
@@ -273,7 +290,7 @@ pub fn atomic_write_utf8_protected(
         let _ = fs::remove_file(&tmp_path);
         return Err(AppError::new(
             "save_write_failed",
-            "Failed to atomically move --save snapshot into place.",
+            "Failed to atomically move output file into place.",
         ));
     }
     Ok(())

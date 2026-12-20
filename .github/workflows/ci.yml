@@ -68,6 +68,127 @@ jobs:
           set -euo pipefail
           cargo build --offline --locked --release
 
+      - name: Resolve built release binary path
+        id: built-bin
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f target/release/acg.exe ]; then
+            printf 'bin=%s\n' "${PWD}/target/release/acg.exe" >> "${GITHUB_OUTPUT}"
+          else
+            printf 'bin=%s\n' "${PWD}/target/release/acg" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Smoke test composite action (single-pass default SARIF)
+        id: smoke-default
+        uses: ./
+        with:
+          binary-path: ${{ steps.built-bin.outputs.bin }}
+          project: examples/demo/after
+          runtime: antigravity
+          sarif-file: ci-smoke.sarif
+          summary: 'true'
+
+      - name: Smoke test composite action (empty sarif-file)
+        id: smoke-nosarif
+        uses: ./
+        with:
+          binary-path: ${{ steps.built-bin.outputs.bin }}
+          project: examples/demo/after
+          runtime: antigravity
+          sarif-file: ''
+          summary: 'false'
+
+      - name: Prepare mocked v1.0.0 binary wrapper
+        id: mock-v100
+        shell: bash
+        env:
+          REAL_BIN: ${{ steps.built-bin.outputs.bin }}
+        run: |
+          set -euo pipefail
+          mock_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/acg-mock-v100.XXXXXX")"
+          wrapper="${mock_dir}/acg-v100-mock"
+          cat > "${wrapper}" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          REAL_BIN="__REAL_BIN__"
+          if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+            "${REAL_BIN}" "$@" | grep -vE -- '--out-sarif|--out-markdown'
+            exit 0
+          fi
+          exec "${REAL_BIN}" "$@"
+          SH
+          REAL_ESCAPED="$(printf '%s' "${REAL_BIN}" | sed 's/[&|\\]/\\&/g')"
+          sed -i.bak "s|__REAL_BIN__|${REAL_ESCAPED}|g" "${wrapper}"
+          rm -f "${wrapper}.bak"
+          chmod +x "${wrapper}"
+          printf 'bin=%s\n' "${wrapper}" >> "${GITHUB_OUTPUT}"
+
+      - name: Smoke test composite action (v1.0.0 fallback)
+        id: smoke-fallback
+        uses: ./
+        with:
+          binary-path: ${{ steps.mock-v100.outputs.bin }}
+          project: examples/demo/after
+          runtime: antigravity
+          sarif-file: ci-smoke-fallback.sarif
+          summary: 'false'
+
+      - name: Verify composite action smoke outputs
+        shell: bash
+        env:
+          DEF_EC: ${{ steps.smoke-default.outputs.exit-code }}
+          DEF_REP: ${{ steps.smoke-default.outputs.report-ready }}
+          DEF_SARIF_READY: ${{ steps.smoke-default.outputs.sarif-ready }}
+          DEF_SARIF: ${{ steps.smoke-default.outputs.sarif-file }}
+          DEF_MD: ${{ steps.smoke-default.outputs.markdown-file }}
+          NOS_EC: ${{ steps.smoke-nosarif.outputs.exit-code }}
+          NOS_REP: ${{ steps.smoke-nosarif.outputs.report-ready }}
+          NOS_SARIF_READY: ${{ steps.smoke-nosarif.outputs.sarif-ready }}
+          NOS_SARIF: ${{ steps.smoke-nosarif.outputs.sarif-file }}
+          NOS_MD: ${{ steps.smoke-nosarif.outputs.markdown-file }}
+          FB_EC: ${{ steps.smoke-fallback.outputs.exit-code }}
+          FB_REP: ${{ steps.smoke-fallback.outputs.report-ready }}
+          FB_SARIF_READY: ${{ steps.smoke-fallback.outputs.sarif-ready }}
+          FB_SARIF: ${{ steps.smoke-fallback.outputs.sarif-file }}
+          FB_MD: ${{ steps.smoke-fallback.outputs.markdown-file }}
+          MOCK_WRAPPER: ${{ steps.mock-v100.outputs.bin }}
+        run: |
+          set -euo pipefail
+          test "${DEF_EC}" = "0"
+          test "${DEF_REP}" = "true"
+          test "${DEF_SARIF_READY}" = "true"
+          test -s "${DEF_SARIF}"
+          test -s "${DEF_MD}"
+          test "${NOS_EC}" = "0"
+          test "${NOS_REP}" = "true"
+          test "${NOS_SARIF_READY}" = "false"
+          test -z "${NOS_SARIF}"
+          test -s "${NOS_MD}"
+          test "${FB_EC}" = "0"
+          test "${FB_REP}" = "true"
+          test "${FB_SARIF_READY}" = "true"
+          test -s "${FB_SARIF}"
+          test -s "${FB_MD}"
+          PY=""
+          for cand in python3 python; do
+            if command -v "${cand}" >/dev/null 2>&1 && "${cand}" -c "import sys" >/dev/null 2>&1; then
+              PY="${cand}"
+              break
+            fi
+          done
+          test -n "${PY}"
+          "${PY}" - "${DEF_SARIF}" "${FB_SARIF}" <<'PYEOF'
+          import json, pathlib, sys
+          for path in sys.argv[1:]:
+              data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+              assert data.get("version") == "2.1.0", (path, data.get("version"))
+              notifs = data["runs"][0]["tool"]["driver"]["notifications"]
+              assert len(notifs) == 23, (path, len(notifs))
+          PYEOF
+          rm -f "${DEF_SARIF}" "${FB_SARIF}"
+          rm -rf "$(dirname "${MOCK_WRAPPER}")"
+
       - name: Run release scale benchmark
         shell: bash
         run: |
