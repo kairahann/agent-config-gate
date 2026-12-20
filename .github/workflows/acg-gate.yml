@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Agent Config Gate
-        uses: kairahann/agent-config-gate@ef0a5f7161ed1f7ca0ba020ee075d193112ad079 # v1
+        uses: kairahann/agent-config-gate@f8f166a95b5bc1a656cf7f16de17d9c2d2300a03 # v1
         with:
           runtime: auto
           scope: project
