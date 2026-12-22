@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![allow(dead_code)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -99,4 +102,95 @@ fn strip_marker_bytes(raw: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+pub fn temp_dir(prefix: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let p = std::env::temp_dir().join(format!("acg-{prefix}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+pub fn write_file(base: &Path, rel: &str, content: &str) {
+    let p = base.join(rel);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(p, content).unwrap();
+}
+
+pub fn run_args(args: &[&str]) -> (i32, String, String) {
+    let os_args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    let ex = acg::cli::run_with_args(&os_args);
+    (ex.exit_code, ex.stdout, ex.stderr)
+}
+
+pub fn run_check(project: &Path, root: &Path) -> (i32, String) {
+    let p_str = project.to_string_lossy().into_owned();
+    let r_str = root.to_string_lossy().into_owned();
+    let (rc, out, err) = run_args(&[
+        "check",
+        "--project",
+        &p_str,
+        "--root",
+        &r_str,
+        "--scope",
+        "project",
+        "--format",
+        "json",
+    ]);
+    (rc, format!("{out}{err}"))
+}
+
+pub fn check_hook_command(root: &Path, label: &str, command: &str) -> (i32, String) {
+    let p_dir = temp_dir(&format!("hook-{label}"));
+    let payload = format!(
+        "{{\n  \"hooks\": {{ \"PreToolUse\": [{{ \"command\": \"{}\" }}] }}\n}}\n",
+        command.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    write_file(&p_dir, ".claude/settings.json", &payload);
+    let result = run_check(&p_dir, root);
+    let _ = fs::remove_dir_all(&p_dir);
+    result
+}
+
+pub fn check_permission_entry(root: &Path, label: &str, entry: &str) -> (i32, String) {
+    let p_dir = temp_dir(&format!("perm-{label}"));
+    let payload = format!(
+        "{{\n  \"permissions\": {{\n    \"allow\": [\"{}\"]\n  }}\n}}\n",
+        entry.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    write_file(&p_dir, ".claude/settings.json", &payload);
+    let result = run_check(&p_dir, root);
+    let _ = fs::remove_dir_all(&p_dir);
+    result
+}
+
+pub fn check_mcp_content(root: &Path, label: &str, content: &str) -> (i32, String) {
+    let p_dir = temp_dir(&format!("mcp-{label}"));
+    write_file(&p_dir, ".mcp.json", content);
+    let result = run_check(&p_dir, root);
+    let _ = fs::remove_dir_all(&p_dir);
+    result
+}
+
+pub fn scan_mcp_content(root: &Path, label: &str, content: &str) -> (i32, String) {
+    let p_dir = temp_dir(&format!("mcp-scan-{label}"));
+    write_file(&p_dir, ".mcp.json", content);
+    let p_str = p_dir.to_string_lossy().into_owned();
+    let r_str = root.to_string_lossy().into_owned();
+    let (rc, out, err) = run_args(&[
+        "scan",
+        "--project",
+        &p_str,
+        "--root",
+        &r_str,
+        "--scope",
+        "project",
+        "--format",
+        "json",
+    ]);
+    let _ = fs::remove_dir_all(&p_dir);
+    (rc, format!("{out}{err}"))
 }

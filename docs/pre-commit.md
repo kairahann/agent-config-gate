@@ -2,7 +2,7 @@
 
 The [native Git hook](../examples/git-hooks/pre-commit) checks the entire working project with `--scope project --no-path-probe`. It does not build or download anything. It needs Git and a local `acg` binary, not a hook framework.
 
-**Working tree, not staged snapshot:** unstaged changes can block a commit or make the working copy pass when the staged version would fail. Keep CI on the committed revision. The hook uses the project's policy and the same [exit rules](../README.md#what-blocks-a-merge) as `acg check`.
+**Working tree, not staged snapshot:** unstaged changes can block a commit or make the working copy pass when the staged version would fail. Keep CI on the committed revision. The hook uses the project's policy and the same [exit rules](../README.md#exit-codes) as `acg check`.
 
 ## Choose a binary
 

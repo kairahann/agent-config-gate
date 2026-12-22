@@ -1,0 +1,8 @@
+- id: acg-check
+  name: Agent Config Gate (acg)
+  description: Offline read-only pre-commit gate for AI agent configurations
+  language: system
+  entry: acg check --project . --scope project --runtime auto --no-path-probe --fail-on error
+  pass_filenames: false
+  always_run: false
+  files: '(?i)(^|/)(AGENTS|GEMINI|CLAUDE(\.local)?)\.md$|(^|/)\.cursorrules$|(^|/)\.mcp\.json$|(^|/)opencode\.jsonc?$|(^|/)(\.(agents|agent|claude|opencode|cursor)|_(agents|agent)|agents)/|(^|/)\.github/(copilot-instructions\.md|instructions/)|(^|/)\.vscode/mcp\.json$'

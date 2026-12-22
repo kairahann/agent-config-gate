@@ -65,14 +65,19 @@ fn conformance_all_10_contract_files_and_sarif_skip_codes() {
     // Assert exact Rev 8 §6.3 enum sets (prevents self-referential manifest drift)
     let to_set =
         |items: &[&str]| -> BTreeSet<String> { items.iter().map(|s| (*s).to_string()).collect() };
-    assert_eq!(runtimes, to_set(&["antigravity", "claude", "opencode"]));
+    assert_eq!(
+        runtimes,
+        to_set(&["antigravity", "claude", "opencode", "cursor", "copilot"])
+    );
     assert_eq!(
         profiles,
         to_set(&[
             "antigravity-2026.12",
             "antigravity-2026.12-eager",
             "claude-2026.12",
-            "opencode-2026.12"
+            "opencode-2026.12",
+            "cursor-2026.12",
+            "copilot-2026.12"
         ])
     );
     assert_eq!(path_bases, to_set(&["project", "root", "home"]));
@@ -105,7 +110,7 @@ fn conformance_all_10_contract_files_and_sarif_skip_codes() {
     );
     assert_eq!(
         r09_non_suppressible,
-        to_set(&["R09", "R09a", "R09b", "R09c", "R09d"])
+        to_set(&["R09", "R09a", "R09b", "R09c", "R09d", "R09e", "R09f"])
     );
 
     let skip_obj = mm["skipCodes"].as_object().unwrap();

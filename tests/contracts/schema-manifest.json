@@ -1,12 +1,14 @@
 {
   "schemaVersion": "1.0",
   "configVersion": "1.0",
-  "runtimes": ["antigravity", "claude", "opencode"],
+  "runtimes": ["antigravity", "claude", "opencode", "cursor", "copilot"],
   "runtimeProfiles": [
     "antigravity-2026.12",
     "antigravity-2026.12-eager",
     "claude-2026.12",
-    "opencode-2026.12"
+    "opencode-2026.12",
+    "cursor-2026.12",
+    "copilot-2026.12"
   ],
   "pathBase": ["project", "root", "home"],
   "completeness": ["complete", "incomplete"],
@@ -61,5 +63,5 @@
     ]
   },
   "savingsPriorityOrder": ["R09", "R08", "R05", "R02", "R06", "R03", "R01"],
-  "r09NonSuppressibleRuleIds": ["R09", "R09a", "R09b", "R09c", "R09d"]
+  "r09NonSuppressibleRuleIds": ["R09", "R09a", "R09b", "R09c", "R09d", "R09e", "R09f"]
 }

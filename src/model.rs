@@ -6,6 +6,8 @@ pub enum Runtime {
     Antigravity,
     Claude,
     OpenCode,
+    Cursor,
+    Copilot,
 }
 
 impl Runtime {
@@ -14,6 +16,8 @@ impl Runtime {
             Runtime::Antigravity => "antigravity",
             Runtime::Claude => "claude",
             Runtime::OpenCode => "opencode",
+            Runtime::Cursor => "cursor",
+            Runtime::Copilot => "copilot",
         }
     }
 
@@ -22,6 +26,8 @@ impl Runtime {
             Runtime::Antigravity => "antigravity-2026.12",
             Runtime::Claude => "claude-2026.12",
             Runtime::OpenCode => "opencode-2026.12",
+            Runtime::Cursor => "cursor-2026.12",
+            Runtime::Copilot => "copilot-2026.12",
         }
     }
 }
@@ -350,6 +356,7 @@ pub struct CompareReport {
     pub findings_added: u64,
     pub findings_removed: u64,
     pub findings_persisted: u64,
+    pub findings_escalated: u64,
     pub daily_proxy_tokens_delta: i64,
 }
 

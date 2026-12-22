@@ -40,7 +40,7 @@ struct IncludeCtx<'a> {
 }
 
 /// Expands Antigravity `@[label](path)` includes locally with canonical cycle detection,
-/// per-occurrence byte accounting (for R12a), remote-URL SKIP, and R09 target collection (P0-1).
+/// per-occurrence byte accounting (for R12a), remote-URL SKIP, and R09 target collection.
 #[allow(clippy::too_many_arguments)]
 pub fn expand_antigravity_includes(
     root_file: &Path,
@@ -304,9 +304,27 @@ fn expand_recursive(
     }
 }
 
+fn is_explicit_claude_import_path(target: &str, target_path: &Path) -> bool {
+    if target.starts_with("./")
+        || target.starts_with("../")
+        || target.starts_with('/')
+        || target.starts_with("~/")
+        || target.starts_with('.')
+        || target.contains(' ')
+        || target.contains('.')
+    {
+        return true;
+    }
+    let slash_count = target.bytes().filter(|&b| b == b'/').count();
+    if slash_count >= 2 {
+        return true;
+    }
+    slash_count >= 1 && target_path.parent().is_some_and(Path::is_dir)
+}
+
 /// Expands Claude Code `@path` imports recursively up to 4 hops (`CLAUDE_MAX_IMPORT_HOPS`),
 /// skipping code spans, fences, and HTML comments, checking cycles and external-root policy,
-/// and preserving raw target files for R09 scanning (P0-1).
+/// and preserving raw target files for R09 scanning.
 #[allow(clippy::too_many_arguments)]
 pub fn expand_claude_imports(
     root_file: &Path,
@@ -485,14 +503,16 @@ fn expand_claude_recursive(
         };
 
         if !target_path.exists() {
-            out.issues.push(IncludeIssue {
-                kind: IncludeIssueKind::MissingLocal,
-                source_file: current_rel.to_string(),
-                line: inc.line,
-                col: inc.col,
-                target: inc.target,
-                detail: "Claude @import target file does not exist.".to_string(),
-            });
+            if is_explicit_claude_import_path(&inc.target, &target_path) {
+                out.issues.push(IncludeIssue {
+                    kind: IncludeIssueKind::MissingLocal,
+                    source_file: current_rel.to_string(),
+                    line: inc.line,
+                    col: inc.col,
+                    target: inc.target,
+                    detail: "Claude @import target file does not exist.".to_string(),
+                });
+            }
             continue;
         }
 

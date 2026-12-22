@@ -55,7 +55,7 @@ jobs:
 
 ### Option B: Sticky PR Comment (same-repo PRs)
 
-Add `pull-requests: write` and set `comment: 'true'`. The action updates a single comment authored strictly by `github-actions[bot]` whose body starts with `<!-- agent-config-gate-pr-comment -->` for `runtime: auto`, or `<!-- agent-config-gate-pr-comment:<runtime> -->` for explicit runtimes (`antigravity`, `claude`, `opencode`), instead of spamming new comments. Custom GitHub App tokens with a different bot login post a new comment rather than editing `github-actions[bot]` comments. Fork PRs automatically skip the comment step and still get the Step Summary.
+Add `pull-requests: write` and set `comment: 'true'`. The action updates a single comment authored strictly by `github-actions[bot]` whose body starts with `<!-- agent-config-gate-pr-comment -->` for `runtime: auto`, or `<!-- agent-config-gate-pr-comment:<runtime> -->` for explicit runtimes (`detected`, `antigravity`, `claude`, `opencode`, `cursor`, `copilot`), instead of spamming new comments. Custom GitHub App tokens with a different bot login post a new comment rather than editing `github-actions[bot]` comments. Fork PRs automatically skip the comment step and still get the Step Summary.
 
 ```yaml
 permissions:
@@ -92,6 +92,8 @@ steps:
 
 Add `security-events: write` and enable `upload-sarif: 'true'`. Same-repo PRs upload to GitHub Code Scanning under `category: acg-<runtime>`; fork PRs automatically upload the `acg-sarif-<runtime>` workflow artifact instead.
 
+> On private repositories, GitHub Code Scanning requires GitHub Code Security. Without it, `upload-sarif: 'true'` fails at the upload step even when `acg check` passes; keep `upload-sarif: 'false'` or use `upload-sarif: ${{ !github.event.repository.private }}`.
+
 ```yaml
 permissions:
   contents: read
@@ -108,9 +110,26 @@ steps:
       compare-base: 'true'
 ```
 
-## Multi-Runtime Matrix
+## Multi-Runtime Repositories
 
-`--runtime auto` evaluates one profile per run. For repositories using more than one agent runtime, run a matrix. Each runtime leg is isolated automatically:
+### Option 1: Single-Job Auto-Detection (`runtime: detected`, recommended)
+
+Use `runtime: detected` to evaluate every modeled runtime detected in the repository in a single job. SARIF output emits one run per detected runtime plus a single deduplicated `acg/security` run for `R09*` findings:
+
+```yaml
+steps:
+  - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+    with:
+      fetch-depth: 0
+  - uses: kairahann/agent-config-gate@v1
+    with:
+      runtime: detected
+      compare-base: 'true'
+```
+
+### Option 2: Per-Runtime Matrix (advanced)
+
+`--runtime auto` evaluates one profile per run. If you want isolated per-runtime jobs, comments, or Code Scanning categories, run a matrix. Each runtime leg is isolated automatically:
 
 - Code Scanning uses `category: acg-${{ inputs.runtime }}` so matrix uploads do not overwrite each other.
 - Fork PRs upload separate `acg-sarif-${{ inputs.runtime }}` workflow artifacts.
@@ -155,13 +174,16 @@ On `pull_request` events, if `config` is relative or resolves inside `GITHUB_WOR
 
 | Input | Default | Description |
 |---|---|---|
-| `version` | `v1.0.1` | Release tag to download and verify. |
+| `version` | `v1.1.0` | Release tag to download and verify. |
 | `project` | `.` | Project directory to scan. |
-| `runtime` | `auto` | `auto`, `antigravity`, `claude`, or `opencode`. |
+| `runtime` | `auto` | `auto`, `detected`, `antigravity`, `claude`, `opencode`, `cursor`, or `copilot`. |
 | `runtime-profile` | `''` | Optional runtime profile override. |
 | `scope` | `project` | `project`, `effective`, or `user`. |
 | `config` | `''` | Trusted out-of-band `acg.config.json` path. |
+| `baseline` | `''` | Explicit baseline JSON snapshot path (fails closed if missing, symlinked, or unreadable; mutually exclusive with `compare-base: true`). |
 | `fail-on` | `error` | Exit threshold: `error` or `warn`. |
+| `fail-on-new` | `false` | Fail only on new or severity-escalated findings vs `baseline` or `compare-base`. |
+| `max-prefix-delta-bytes` | `''` | Optional max modeled startup prefix byte growth vs `baseline` or `compare-base`. |
 | `skip-policy` | `warn` | Non-security skip policy: `ignore`, `warn`, or `fail`. |
 | `scan-examples` | `true` | Raise `R09a` in closed Markdown fences from `warn` to `error`. |
 | `no-path-probe` | `true` | Skip `PATH`/`PATHEXT` MCP executable probing. |

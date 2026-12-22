@@ -290,13 +290,22 @@ pub(super) fn extract_claude_imports(
                         });
                     }
                 } else {
-                    while end < bytes.len()
-                        && (bytes[end].is_ascii_alphanumeric()
-                            || matches!(bytes[end], b'.' | b'/' | b'_' | b'-' | b'~'))
-                    {
-                        end += 1;
+                    let mut buf = String::new();
+                    while end < bytes.len() {
+                        let b = bytes[end];
+                        if b == b'\\' && bytes.get(end + 1) == Some(&b' ') {
+                            buf.push(' ');
+                            end += 2;
+                        } else if b.is_ascii_alphanumeric()
+                            || matches!(b, b'.' | b'/' | b'_' | b'-' | b'~')
+                        {
+                            buf.push(b as char);
+                            end += 1;
+                        } else {
+                            break;
+                        }
                     }
-                    let candidate = seg[start..end].trim_end_matches(['.', ',', ';', ':']);
+                    let candidate = buf.trim_end_matches(['.', ',', ';', ':', ' ']);
                     if candidate.contains('.') || candidate.contains('/') {
                         out.push(IncludeRef {
                             label: candidate.to_string(),

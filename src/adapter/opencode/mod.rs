@@ -83,7 +83,7 @@ pub fn load_opencode(
     if let Some(uroot) = readable_root {
         for fname in ["opencode.json", "opencode.jsonc"] {
             let cp = uroot.join(fname);
-            if cp.exists() || fs::symlink_metadata(&cp).is_ok() {
+            if fs::symlink_metadata(&cp).is_ok() {
                 load_opencode_config(&cp, uroot, uroot, Layer::User, &mut ctx, &mut ir);
             }
         }
@@ -113,7 +113,7 @@ pub fn load_opencode(
         };
         for rel_cfg in project_cfgs {
             let cp = req.project_root.join(rel_cfg);
-            if cp.exists() || fs::symlink_metadata(&cp).is_ok() {
+            if fs::symlink_metadata(&cp).is_ok() {
                 load_opencode_config(
                     &cp,
                     &req.project_root,
@@ -132,8 +132,7 @@ pub fn load_opencode(
     if matches!(req.scope, Scope::User | Scope::Effective) {
         if let Some(ref uroot) = user_root {
             let global_agents = uroot.join("AGENTS.md");
-            let agents_present =
-                global_agents.exists() || fs::symlink_metadata(&global_agents).is_ok();
+            let agents_present = fs::symlink_metadata(&global_agents).is_ok();
             if readable_root.is_some() && agents_present {
                 load_opencode_rule(
                     &global_agents,
@@ -159,7 +158,7 @@ pub fn load_opencode(
                     };
                     if claude_root_ok {
                         let fallback = claude_root.join("CLAUDE.md");
-                        if fallback.exists() || fs::symlink_metadata(&fallback).is_ok() {
+                        if fs::symlink_metadata(&fallback).is_ok() {
                             load_opencode_rule(
                                 &fallback,
                                 &home,
@@ -217,7 +216,7 @@ pub fn load_opencode(
         for dir in walk_dirs {
             let agents = dir.join("AGENTS.md");
             let claude_fb = dir.join("CLAUDE.md");
-            if agents.exists() || fs::symlink_metadata(&agents).is_ok() {
+            if fs::symlink_metadata(&agents).is_ok() {
                 load_opencode_rule(
                     &agents,
                     &req.project_root,
@@ -227,7 +226,7 @@ pub fn load_opencode(
                     &mut ctx,
                     &mut ir,
                 );
-            } else if claude_fb.exists() || fs::symlink_metadata(&claude_fb).is_ok() {
+            } else if fs::symlink_metadata(&claude_fb).is_ok() {
                 load_opencode_rule(
                     &claude_fb,
                     &req.project_root,

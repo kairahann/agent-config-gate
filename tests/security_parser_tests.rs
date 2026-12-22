@@ -40,7 +40,7 @@ fn run_check(proj: &Path, runtime: &str, scope: &str, extra: &[&str]) -> (i32, S
 }
 
 #[test]
-fn r09b_wave1b_deep_cases_and_exemptions() {
+fn r09b_deep_cases_and_exemptions() {
     let tmp = temp_dir("r09b");
     let proj = tmp.join("proj");
     fs::create_dir_all(proj.join(".agents")).unwrap();
@@ -140,7 +140,7 @@ fn r09b_wave1b_deep_cases_and_exemptions() {
 }
 
 #[test]
-fn r09a_r09c_r09d_wave1b_deep_cases() {
+fn r09a_r09c_r09d_deep_cases() {
     let tmp = temp_dir("r09acd");
     let proj = tmp.join("proj");
     fs::create_dir_all(proj.join(".agents/skills/s1")).unwrap();

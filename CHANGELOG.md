@@ -1,6 +1,35 @@
 # Changelog
 
-All notable changes to **ACG** (Agent Config Gate, crate `agent-config-gate`, CLI `acg`) are documented in this file.
+All notable changes to `agent-config-gate` (`acg`) are documented in this file.
+
+The format follows Keep a Changelog, and this project adheres to Semantic Versioning.
+
+## [1.1.0] - 2026-12-22
+
+### Security
+- Added tamper-locked **R09e** to flag remote fetch-and-execute, encoded PowerShell, base64 pipe, and reverse-shell patterns in hooks and commands. Both JSON-decoded and raw text are checked. Previously passing repos can now exit **1** if they contain matching hooks or commands.
+- Added tamper-locked **R09f** to flag cleartext non-loopback `http://` or `ws://` remote MCP URLs and unrestricted wildcard tool permissions. Matching repos can now exit **1**.
+- Extended tamper-locked **R09b** to inspect live `.env` `KEY=VALUE` entries (templates exempt) and credentials in Markdown URLs.
+- Hardened shell wrapper parsing, URL checks, and wildcard permission matching across **R09b**, **R09e**, **R09f**, and **R04a**.
+- Contained **R13b** host probes and ignored `ENABLE_TOOL_SEARCH` under `--scope project`.
+- Enforced fail-closed validation on `baseline` in `action.yml`.
+
+### Added
+- Added Cursor (`.cursorrules`, `.cursor/rules/**/*.mdc`, `.cursor/mcp.json` JSONC) and GitHub Copilot (`.github/copilot-instructions.md`, `.github/instructions/**/*.instructions.md`, `.vscode/mcp.json` JSONC) runtime support via `RuntimeCapabilities`. Nested discovery never walks `.github/workflows/` or `.vscode/`.
+- Added **R04a** to report unpinned or floating-tag `npx` and `uvx` MCP packages.
+- Added `acg rules [--format json]` and `acg explain <RULE-ID> [--format json]`.
+- Added `--runtime detected` with multi-run SARIF output emitting a separate `acg/security` run with zero duplicated `R09*` findings.
+- Added `--fail-on-new`, `--max-prefix-delta-bytes <N>`, `findingsEscalated` tracking, and per-anchor hashed fingerprints for `--compare`.
+- Added `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/false-positive.yml`, `fuzz/`, `examples/gitlab-ci.yml`, `.pre-commit-hooks.yaml`, and `examples/vscode-problem-matcher.json`.
+
+### Changed
+- Replaced synthetic Clopper-Pearson and Wilson intervals with deterministic measurements on 100 pinned public OSS repositories in `docs/field-audit.md`.
+- Shortened `README.md` around quick start, exit codes, and the runtime table.
+- Kept OpenCode V1 eager and preserved MCP budgets when **R04** is disabled.
+
+### Fixed
+- Removed false-positive **R09b** findings on `passRate` keys, `package-lock.json` `resolve-uri` keys, and the canonical doc-example URL `http://user:pass@proxy:8080`.
+- Hardened regular-file stubs in `src/fs_safe/nested.rs`.
 
 ## [1.0.1] - 2026-12-20
 
@@ -40,7 +69,7 @@ This release of `acg` (`agent-config-gate`) checks **Google Antigravity**, **Cla
 - **Rule Suite (`R01–R14`) & Per-File Parse Cache (`src/rules/`)**:
   - `RuleParseCache` sharing `FrontmatterState`, `MarkdownScan`, and `LineIndex` across rules.
   - Separate prefix (`estTotalSaveBytes`) and on-demand (`estOnDemandSaveBytes`) byte-range unioned savings.
-  - `R09a/b/c/d` (`src/rules/security/`): no inline suppression; file exemptions require trusted `--config`. The rules cover bounded PEM scanning, provider formats, config fields and URLs, command arguments, bounded iterative shell expansion (`MAX_SHELL_EXPANSION_DEPTH = 32`, fail-closed) and `{file:...}` prefix parsing, Unicode controls, and static metadata indicators. See the [rule matrix](README.md#rule-matrix-r01r14) for scope and defaults.
+  - `R09a/b/c/d` (`src/rules/security/`): no inline suppression; file exemptions require trusted `--config`. The rules cover bounded PEM scanning, provider formats, config fields and URLs, command arguments, bounded iterative shell expansion (`MAX_SHELL_EXPANSION_DEPTH = 32`, fail-closed) and `{file:...}` prefix parsing, Unicode controls, and static metadata indicators. See `acg rules` for live rule scope and defaults.
   - **User-layer JSON tolerance**: Empty or whitespace-only optional JSON configuration files are treated as empty objects only in the user layer. Project-layer loaders and the union validation pass for non-user files stay strict and emit the fail-closed `malformed_target_json` skip.
   - **Narrow `R09b` exemptions**: Top-level `impressionKey` and `claudeCodeFirstTokenDate` string metadata is exempt only in the real user-layer `~/.claude.json` (user layer and home-bound absolute path), never in project files, imports, or user-config impostor files. In `opencode.json(c)`, root lookup with escaped JSON Pointer identifies a top-level `provider`/`providers` entry's `settings` or `options` object `apiKey` value and exempts it only when it equals `local` case-insensitively (`local`, `Local`, `LOCAL`) without surrounding whitespace and that same object's `baseURL` is an http(s) localhost/loopback URL; MCP `env`/`headers`, nested `provider` keys, non-local providers, and whitespace-padded or other non-placeholder values stay fail-closed, while normal key-specific traversal checks for provider IDs (including secret-like names) are preserved. Unambiguous auth/acquisition mode words are exempt across config, `env` map/array, header, and non-secret `oauth` fields (with selector-key extras on `*_MODE`/`*_TYPE`/`*_METHOD`/`*_SCHEME`/`*_FLOW`/`*_STRATEGY`/`*_SOURCE`/`*_STORAGE`/`*_BACKEND`), aligning env-map and env-array handling while keeping weak values (`default`, `system`, `file`, `env`) on direct credential keys, `Bearer` payloads, and `oauth.client_secret` fail-closed. Plain non-token usernames in URL `userinfo` without a colon (and non-provider usernames on SSH-family schemes) are exempt, while `user:pass@`, `token:@`, known provider prefixes, and token-like usernames remain fail-closed. Existing whole-value placeholder rules still apply. OpenCode compatibility fields such as `maxTokensField` are allowlisted.
   - **Expanded `--save` protection**: Protects exact home-bound user config files (`~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md`, `~/.claude.json`), in-scope scanned/loaded/included file paths collected by the engine, and ancestor agent config dot-dirs and known config filenames up to the git root in `Effective` scope without protecting `$HOME`, `~/.gemini`, or `git_root` itself as directories.
@@ -58,3 +87,7 @@ This release of `acg` (`agent-config-gate`) checks **Google Antigravity**, **Cla
   - Composite GitHub Action (`action.yml`, documented in `docs/github-action.md`) with `gh attestation verify` + single-line `SHA256SUMS` verification, `GITHUB_STEP_SUMMARY`, fork-safe detached-worktree PR Budget Diffs, per-runtime matrix isolation (`category: acg-<runtime>`, fork artifact `acg-sarif-<runtime>`, per-runtime sticky PR comment markers with bot-author verification), and SHA-pinned upload actions.
   - Homebrew formula template (`packaging/homebrew/acg.rb.tmpl`) and fail-closed LF-only renderer (`packaging/homebrew/render_formula.py`).
   - Complete `acg.config.json` reference (`docs/config.md`), empirical citations, threshold provenance (`paper-derived` vs. `runtime-documented` vs. `policy-default`), and calibration record (`docs/references.md`).
+
+[1.1.0]: https://github.com/kairahann/agent-config-gate/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/kairahann/agent-config-gate/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/kairahann/agent-config-gate/releases/tag/v1.0.0

@@ -1,9 +1,11 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::config::AcgConfig;
+use crate::fs_safe;
 use crate::model::{
     ArtifactKind, Category, ContextIr, Finding, Layer, LoadedFile, Range, RelatedLocation,
-    SavingsScope, Severity, SkipCode, SkipEntry,
+    SavingsScope, Scope, Severity, SkipCode, SkipEntry,
 };
 use crate::parse::json::{parse_json, JsonMode, JsonNode};
 use crate::rules::cache::RuleParseCache;
@@ -93,8 +95,18 @@ pub(crate) fn run_r13a(
 }
 
 /// R13b: Broken explicit local hook script paths in Antigravity `hooks.json` AND Claude `settings.json`
-/// (including `${CLAUDE_PROJECT_DIR}/...`, P1-5). Shell wrappers emit `SKIP` (`shell_wrapper_hook`).
+/// (including `${CLAUDE_PROJECT_DIR}/...`). Shell wrappers emit `SKIP` (`shell_wrapper_hook`).
 pub fn run_r13b(ir: &ContextIr, findings: &mut Vec<Finding>, skips: &mut Vec<SkipEntry>) {
+    run_r13b_scoped(ir, Scope::Effective, false, findings, skips);
+}
+
+pub(crate) fn run_r13b_scoped(
+    ir: &ContextIr,
+    scope: Scope,
+    no_path_probe: bool,
+    findings: &mut Vec<Finding>,
+    skips: &mut Vec<SkipEntry>,
+) {
     for file in &ir.other_files {
         if !matches!(
             file.kind,
@@ -115,7 +127,13 @@ pub fn run_r13b(ir: &ContextIr, findings: &mut Vec<Finding>, skips: &mut Vec<Ski
         }
 
         let base_dir = file.abs_path.parent().unwrap_or(&ir.project_root);
-        let mut ord = 0usize;
+        let allowed_user_root = if scope == Scope::Project {
+            None
+        } else {
+            ir.user_root.as_deref()
+        };
+        let mut anchor_ords: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         for (raw_cmd, range) in commands {
             check_hook_command(
                 file,
@@ -123,7 +141,10 @@ pub fn run_r13b(ir: &ContextIr, findings: &mut Vec<Finding>, skips: &mut Vec<Ski
                 range,
                 base_dir,
                 &ir.project_root,
-                &mut ord,
+                allowed_user_root,
+                scope,
+                no_path_probe,
+                &mut anchor_ords,
                 findings,
                 skips,
             );
@@ -158,7 +179,10 @@ fn check_hook_command(
     range: Range,
     hook_file_dir: &Path,
     project_root: &Path,
-    ord: &mut usize,
+    allowed_user_root: Option<&Path>,
+    scope: Scope,
+    no_path_probe: bool,
+    anchor_ords: &mut std::collections::BTreeMap<String, usize>,
     findings: &mut Vec<Finding>,
     skips: &mut Vec<SkipEntry>,
 ) {
@@ -178,25 +202,48 @@ fn check_hook_command(
         return;
     }
 
-    // Check explicit local paths: ${CLAUDE_PROJECT_DIR}/..., $HOME/..., ~/..., ./, ../,
-    // relative subdir paths (scripts/x.sh, .claude/hooks/x.sh), or absolute paths.
-    let candidates: Vec<std::path::PathBuf> = if let Some(rel) = first_tok
+    // Build candidate paths WITHOUT probing outside allowed boundaries (prevent host file-existence oracle).
+    let is_home_prefixed = first_tok.starts_with("~/")
+        || first_tok.starts_with("~\\")
+        || first_tok.starts_with("$HOME/")
+        || first_tok.starts_with("$HOME\\")
+        || first_tok.starts_with("${HOME}/")
+        || first_tok.starts_with("${HOME}\\");
+    let is_abs = first_tok.starts_with('/')
+        || (first_tok.len() >= 3
+            && first_tok.as_bytes()[0].is_ascii_alphabetic()
+            && first_tok.as_bytes()[1] == b':'
+            && matches!(first_tok.as_bytes()[2], b'\\' | b'/'));
+
+    let raw_candidates: Vec<PathBuf> = if let Some(rel) = first_tok
         .strip_prefix("${CLAUDE_PROJECT_DIR}/")
         .or_else(|| first_tok.strip_prefix("${CLAUDE_PROJECT_DIR}\\"))
         .or_else(|| first_tok.strip_prefix("$CLAUDE_PROJECT_DIR/"))
         .or_else(|| first_tok.strip_prefix("$CLAUDE_PROJECT_DIR\\"))
     {
         vec![project_root.join(rel)]
-    } else if let Some(rel) = first_tok
-        .strip_prefix("~/")
-        .or_else(|| first_tok.strip_prefix("~\\"))
-        .or_else(|| first_tok.strip_prefix("$HOME/"))
-        .or_else(|| first_tok.strip_prefix("$HOME\\"))
-        .or_else(|| first_tok.strip_prefix("${HOME}/"))
-        .or_else(|| first_tok.strip_prefix("${HOME}\\"))
-    {
+    } else if is_home_prefixed {
+        if scope == Scope::Project || no_path_probe {
+            skips.push(SkipEntry::new(
+                SkipCode::ShellWrapperHook,
+                Some(file.rel_path.clone()),
+                format!(
+                    "Hook command at line {} references a host-home path; skipped outside-project probe.",
+                    range.start_line
+                ),
+            ));
+            return;
+        }
+        let rel = first_tok
+            .strip_prefix("~/")
+            .or_else(|| first_tok.strip_prefix("~\\"))
+            .or_else(|| first_tok.strip_prefix("$HOME/"))
+            .or_else(|| first_tok.strip_prefix("$HOME\\"))
+            .or_else(|| first_tok.strip_prefix("${HOME}/"))
+            .or_else(|| first_tok.strip_prefix("${HOME}\\"))
+            .unwrap_or("");
         match std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            Some(home) => vec![std::path::PathBuf::from(home).join(rel)],
+            Some(home) => vec![PathBuf::from(home).join(rel)],
             None => Vec::new(),
         }
     } else if first_tok.starts_with("./")
@@ -208,12 +255,7 @@ fn check_hook_command(
             hook_file_dir.join(&first_tok),
             project_root.join(&first_tok),
         ]
-    } else if first_tok.starts_with('/')
-        || (first_tok.len() >= 3
-            && first_tok.as_bytes()[0].is_ascii_alphabetic()
-            && first_tok.as_bytes()[1] == b':'
-            && matches!(first_tok.as_bytes()[2], b'\\' | b'/'))
-    {
+    } else if is_abs {
         vec![Path::new(&first_tok).to_path_buf()]
     } else if first_tok.contains('/') || first_tok.contains('\\') {
         vec![
@@ -224,7 +266,7 @@ fn check_hook_command(
         Vec::new()
     };
 
-    if candidates.is_empty() {
+    if raw_candidates.is_empty() {
         skips.push(SkipEntry::new(
             SkipCode::ShellWrapperHook,
             Some(file.rel_path.clone()),
@@ -236,16 +278,54 @@ fn check_hook_command(
         return;
     }
 
-    if !candidates.iter().any(|p| p.is_file()) {
-        let cur_ord = *ord;
-        *ord += 1;
+    // Contain probes strictly to allowed roots using fs_safe symlink/junction checks and symlink_metadata.
+    let mut allowed_candidates: Vec<(PathBuf, &Path)> = Vec::new();
+    for cand in raw_candidates {
+        if fs_safe::is_path_within(&cand, project_root) {
+            allowed_candidates.push((cand, project_root));
+        } else if !no_path_probe {
+            if let Some(uroot) = allowed_user_root {
+                if fs_safe::is_path_within(&cand, uroot) {
+                    allowed_candidates.push((cand, uroot));
+                }
+            }
+        }
+    }
+    if allowed_candidates.is_empty() {
+        skips.push(SkipEntry::new(
+            SkipCode::ShellWrapperHook,
+            Some(file.rel_path.clone()),
+            format!(
+                "Hook command at line {} resolves outside the allowed boundary; skipped host probe.",
+                range.start_line
+            ),
+        ));
+        return;
+    }
+
+    let exists_regular = allowed_candidates.iter().any(|(p, root)| {
+        if fs_safe::has_symlink_or_junction_component_within(p, root) {
+            return false;
+        }
+        fs::symlink_metadata(p)
+            .map(|m| m.is_file() && !fs_safe::is_meta_symlink_or_junction(p, &m))
+            .unwrap_or(false)
+    });
+
+    if !exists_regular {
+        let anchor = format!(
+            "missing_hook_script:{}",
+            crate::rules::hash_anchor(&first_tok)
+        );
+        let cur_ord = *anchor_ords.get(&anchor).unwrap_or(&0);
+        anchor_ords.insert(anchor.clone(), cur_ord + 1);
         findings.push(Finding {
             rule_id: "R13b".to_string(),
             fingerprint: make_fingerprint(
                 "R13b",
                 file.layer,
                 Some(&file.rel_path),
-                "missing_hook_script",
+                &anchor,
                 cur_ord,
             ),
             severity: Severity::Warn,

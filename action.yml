@@ -1,20 +1,20 @@
 name: 'Agent Config Gate (acg)'
-description: 'Offline, read-only pre-merge CI gate for Google Antigravity, Claude Code, and OpenCode configurations with verified binaries, SARIF upload, and PR Budget Diff summaries.'
+description: 'Offline, read-only pre-merge CI gate for Antigravity, Claude Code, OpenCode, Cursor, and GitHub Copilot configurations with verified binaries, SARIF upload, and PR Budget Diff summaries.'
 branding:
   icon: 'shield'
   color: 'orange'
 
 inputs:
   version:
-    description: 'Release tag to download and verify (e.g. v1.0.1). Ignored when binary-path is set.'
+    description: 'Release tag to download and verify (e.g. v1.1.0). Ignored when binary-path is set.'
     required: false
-    default: 'v1.0.1'
+    default: 'v1.1.0'
   project:
     description: 'Project directory relative to the repository root or absolute path.'
     required: false
     default: '.'
   runtime:
-    description: 'Target runtime profile: auto, antigravity, claude, or opencode.'
+    description: 'Target runtime profile: auto, detected, antigravity, claude, opencode, cursor, or copilot.'
     required: false
     default: 'auto'
   runtime-profile:
@@ -69,6 +69,18 @@ inputs:
     description: 'On pull_request events, scan the base branch in a temporary git worktree and compare the PR head against it.'
     required: false
     default: 'false'
+  baseline:
+    description: 'Optional explicit baseline JSON snapshot path (fails closed if missing or unreadable).'
+    required: false
+    default: ''
+  fail-on-new:
+    description: 'Fail only on newly introduced or severity-escalated findings vs baseline.'
+    required: false
+    default: 'false'
+  max-prefix-delta-bytes:
+    description: 'Optional max allowed startup prefix growth in bytes vs baseline.'
+    required: false
+    default: ''
   comment:
     description: 'Post or update one sticky PR comment on same-repo pull requests (requires pull-requests: write).'
     required: false
@@ -137,7 +149,7 @@ runs:
         fi
 
         if [[ ! "${INPUT_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-          echo "::error::Invalid version '${INPUT_VERSION}'. Expected semver tag like v1.0.1."
+          echo "::error::Invalid version '${INPUT_VERSION}'. Expected semver tag like v1.1.0."
           exit 2
         fi
 
@@ -180,6 +192,7 @@ runs:
         (
           cd "${dl_dir}"
           gh attestation verify "${bin_name}" --repo kairahann/agent-config-gate
+          gh attestation verify SHA256SUMS --repo kairahann/agent-config-gate
           entry=$(LC_ALL=C awk -v bin="${bin_name}" '
             length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ && $0 == $1 "  " bin { line = $0; n++ }
             END { if (n != 1) exit 1; print line }
@@ -214,6 +227,9 @@ runs:
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         INPUT_SUMMARY: ${{ inputs.summary }}
         INPUT_COMPARE_BASE: ${{ inputs.compare-base }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
+        INPUT_MAX_PREFIX_DELTA_BYTES: ${{ inputs.max-prefix-delta-bytes }}
         INPUT_COMMENT: ${{ inputs.comment }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
@@ -230,12 +246,12 @@ runs:
         }
 
         case "${INPUT_RUNTIME}" in
-          auto|antigravity|claude|opencode) ;;
+          auto|detected|antigravity|claude|opencode|cursor|copilot) ;;
           *) echo "::error::Invalid runtime '${INPUT_RUNTIME}'."; exit 2 ;;
         esac
         if [ -n "${INPUT_RUNTIME_PROFILE}" ]; then
           case "${INPUT_RUNTIME_PROFILE}" in
-            antigravity-2026.12|antigravity-2026.12-eager|claude-2026.12|opencode-2026.12) ;;
+            antigravity-2026.12|antigravity-2026.12-eager|claude-2026.12|opencode-2026.12|cursor-2026.12|copilot-2026.12) ;;
             *) echo "::error::Invalid runtime-profile '${INPUT_RUNTIME_PROFILE}'."; exit 2 ;;
           esac
         fi
@@ -259,7 +275,18 @@ runs:
         require_bool "upload-sarif" "${INPUT_UPLOAD_SARIF}"
         require_bool "summary" "${INPUT_SUMMARY}"
         require_bool "compare-base" "${INPUT_COMPARE_BASE}"
+        require_bool "fail-on-new" "${INPUT_FAIL_ON_NEW}"
         require_bool "comment" "${INPUT_COMMENT}"
+
+        case "${INPUT_BASELINE}" in
+          *$'\n'*|*$'\r'*) echo "::error::baseline must not contain newlines."; exit 2 ;;
+        esac
+        if [ -n "${INPUT_MAX_PREFIX_DELTA_BYTES}" ]; then
+          if [[ ! "${INPUT_MAX_PREFIX_DELTA_BYTES}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid max-prefix-delta-bytes '${INPUT_MAX_PREFIX_DELTA_BYTES}': expected non-negative integer."
+            exit 2
+          fi
+        fi
 
         case "${INPUT_PROJECT}" in
           *$'\n'*|*$'\r'*) echo "::error::project must not contain newlines."; exit 2 ;;
@@ -380,6 +407,23 @@ runs:
         if [ "${INPUT_ALLOW_EMPTY}" = "true" ]; then
           check_args+=(--allow-empty)
         fi
+        if [ -n "${INPUT_BASELINE}" ] && [ "${INPUT_COMPARE_BASE}" = "true" ]; then
+          echo "::error::Cannot set both 'baseline' and 'compare-base: true'."
+          exit 2
+        fi
+        if [ -n "${INPUT_BASELINE}" ]; then
+          if [ -L "${INPUT_BASELINE}" ] || [ ! -f "${INPUT_BASELINE}" ] || [ ! -r "${INPUT_BASELINE}" ]; then
+            echo "::error::baseline file '${INPUT_BASELINE}' does not exist, is a symlink, or is not readable."
+            exit 2
+          fi
+          check_args+=(--compare "${INPUT_BASELINE}")
+        fi
+        if [ "${INPUT_FAIL_ON_NEW}" = "true" ]; then
+          check_args+=(--fail-on-new)
+        fi
+        if [ -n "${INPUT_MAX_PREFIX_DELTA_BYTES}" ]; then
+          check_args+=(--max-prefix-delta-bytes "${INPUT_MAX_PREFIX_DELTA_BYTES}")
+        fi
 
         if [ "${INPUT_COMPARE_BASE}" = "true" ]; then
           if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_REF}" ]; then
@@ -465,6 +509,10 @@ runs:
         if [ "${ec}" -eq 0 ] || [ "${ec}" -eq 1 ]; then
           printf 'report-ready=true\n' >> "${GITHUB_OUTPUT}"
           if [ -n "${sarif_out}" ] && [ -s "${sarif_tmp}" ]; then
+            if [ -L "${sarif_out}" ]; then
+              echo "::error::Refusing to overwrite symlink at sarif-file '${sarif_out}'."
+              exit 2
+            fi
             cp "${sarif_tmp}" "${sarif_out}"
             printf 'sarif-ready=true\n' >> "${GITHUB_OUTPUT}"
             printf 'sarif-file=%s\n' "${sarif_out}" >> "${GITHUB_OUTPUT}"
@@ -486,14 +534,26 @@ runs:
             "${PY}" - "${json_out}" "${GITHUB_OUTPUT}" <<'PYEOF'
         import json, pathlib, sys
         data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-        budget = data.get("budget") or {}
-        cmp_data = data.get("compare") or {}
-        lines = [
-            f"prefix-bytes={budget.get('modeledPrefixBytes', '')}",
-            f"prefix-delta-bytes={cmp_data.get('modeledPrefixBytesDelta', '')}",
-            f"findings-added={cmp_data.get('findingsAdded', '')}",
-            f"findings-removed={cmp_data.get('findingsRemoved', '')}",
-        ]
+        if data.get("mode") == "detected" and isinstance(data.get("runs"), list):
+            runs = data["runs"]
+            prefix_vals = [(r.get("budget") or {}).get("modeledPrefixBytes") for r in runs]
+            prefix_nums = [v for v in prefix_vals if isinstance(v, (int, float))]
+            cmps = [r.get("compare") for r in runs if isinstance(r.get("compare"), dict)]
+            lines = [
+                f"prefix-bytes={max(prefix_nums) if prefix_nums else ''}",
+                f"prefix-delta-bytes={sum(c.get('modeledPrefixBytesDelta', 0) for c in cmps) if cmps else ''}",
+                f"findings-added={sum(c.get('findingsAdded', 0) for c in cmps) if cmps else ''}",
+                f"findings-removed={sum(c.get('findingsRemoved', 0) for c in cmps) if cmps else ''}",
+            ]
+        else:
+            budget = data.get("budget") or {}
+            cmp_data = data.get("compare") or {}
+            lines = [
+                f"prefix-bytes={budget.get('modeledPrefixBytes', '')}",
+                f"prefix-delta-bytes={cmp_data.get('modeledPrefixBytesDelta', '')}",
+                f"findings-added={cmp_data.get('findingsAdded', '')}",
+                f"findings-removed={cmp_data.get('findingsRemoved', '')}",
+            ]
         with pathlib.Path(sys.argv[2]).open("a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
         PYEOF

@@ -41,7 +41,7 @@ pub fn run_r06(ir: &ContextIr, cfg: &AcgConfig, findings: &mut Vec<Finding>) {
 
         let suggestion = match ir.runtime {
             Runtime::OpenCode => "Hide rarely used skills via V2 permissions[] 'deny', 'disable-model-invocation: true', or 'metadata.opencode/autoinvoke: false' (note: 'ask' still advertises).".to_string(),
-            Runtime::Antigravity | Runtime::Claude => "Consider gating rare skills with 'disable-model-invocation: true' or moving detail into references/ without harming trigger clarity.".to_string(),
+            Runtime::Antigravity | Runtime::Claude | Runtime::Cursor | Runtime::Copilot => "Consider gating rare skills with 'disable-model-invocation: true' or moving detail into references/ without harming trigger clarity.".to_string(),
         };
 
         let reason = match (over_fm, matched_kw) {

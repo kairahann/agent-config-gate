@@ -45,6 +45,7 @@ const AGENT_CONFIG_DIRS: &[&str] = &[
     "_agent",
     ".claude",
     ".opencode",
+    ".cursor",
 ];
 
 #[derive(Debug, Default, Clone)]
@@ -54,16 +55,14 @@ pub struct NestedConfigDiscovery {
 }
 
 fn is_nested_agent_config_file(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "agents.md"
-            | "gemini.md"
-            | "claude.md"
-            | "claude.local.md"
-            | ".mcp.json"
-            | "opencode.json"
-            | "opencode.jsonc"
-    )
+    name.eq_ignore_ascii_case("AGENTS.md")
+        || name.eq_ignore_ascii_case("GEMINI.md")
+        || name.eq_ignore_ascii_case("CLAUDE.md")
+        || name.eq_ignore_ascii_case("CLAUDE.local.md")
+        || name.eq_ignore_ascii_case(".mcp.json")
+        || name.eq_ignore_ascii_case("opencode.json")
+        || name.eq_ignore_ascii_case("opencode.jsonc")
+        || name.eq_ignore_ascii_case(".cursorrules")
 }
 
 fn is_agent_config_dir(name: &str) -> bool {
@@ -145,15 +144,41 @@ fn discover_nested_agent_configs_with_limits(
             }
         };
 
+        let child_depth = depth + 1;
         let mut entries: Vec<(String, PathBuf, Option<fs::FileType>)> = Vec::new();
         let mut entry_err_emitted = false;
         for item in rd {
             match item {
                 Ok(entry) => {
-                    let p = entry.path();
-                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let os_name = entry.file_name();
                     let ft = entry.file_type().ok();
-                    entries.push((name, p, ft));
+                    if let Some(name) = os_name.to_str() {
+                        if depth == 0 {
+                            if is_agent_config_dir(name)
+                                || ft.is_some_and(|t| !t.is_dir() && !t.is_symlink())
+                            {
+                                continue;
+                            }
+                            if should_skip_dir(name, child_depth)
+                                || ft.is_some_and(|t| !t.is_dir() || t.is_symlink())
+                            {
+                                continue;
+                            }
+                        } else {
+                            let is_cfg_dir = is_agent_config_dir(name);
+                            let is_cfg_file = !is_cfg_dir && is_nested_agent_config_file(name);
+                            if !is_cfg_dir
+                                && !is_cfg_file
+                                && (should_skip_dir(name, child_depth)
+                                    || ft.is_some_and(|t| !t.is_dir() || t.is_symlink()))
+                            {
+                                continue;
+                            }
+                        }
+                        entries.push((name.to_owned(), entry.path(), ft));
+                    } else if ft.map_or(true, |t| t.is_dir() && !t.is_symlink()) {
+                        entries.push((os_name.to_string_lossy().into_owned(), entry.path(), ft));
+                    }
                 }
                 Err(_) => {
                     if !entry_err_emitted {
@@ -169,7 +194,6 @@ fn discover_nested_agent_configs_with_limits(
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-        let child_depth = depth + 1;
         let mut child_dirs: Vec<(PathBuf, usize)> = Vec::new();
         for (name, path, cached_ft) in entries {
             if config_cap_emitted {
@@ -196,6 +220,12 @@ fn discover_nested_agent_configs_with_limits(
                     Ok(false) => {
                         if path.is_dir() {
                             out.config_dirs.push(path);
+                        } else {
+                            skips.push(SkipEntry::new(
+                                SkipCode::UnreadableFile,
+                                Some(normalize_rel_path(&path, project_root)),
+                                "Expected directory for nested agent configuration path, found non-directory entry.",
+                            ));
                         }
                     }
                     Err(code) => {

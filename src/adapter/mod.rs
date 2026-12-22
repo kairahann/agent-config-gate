@@ -1,5 +1,8 @@
 pub mod antigravity;
+pub mod capabilities;
 pub mod claude;
+pub mod copilot;
+pub mod cursor;
 pub mod opencode;
 mod union;
 
@@ -205,7 +208,7 @@ fn relative_from_base(target: &Path, base: &Path) -> Option<String> {
     }
 }
 
-/// Deterministic `--runtime auto` precedence (Rev 8 §6.2).
+/// Deterministic `--runtime auto` precedence.
 fn runtime_detected(project_root: &Path, runtime: Runtime) -> bool {
     match runtime {
         Runtime::Claude => {
@@ -226,27 +229,26 @@ fn runtime_detected(project_root: &Path, runtime: Runtime) -> bool {
                 || project_root.join("_agent").is_dir()
                 || project_root.join("AGENTS.md").exists()
         }
+        Runtime::Cursor => {
+            project_root.join(".cursorrules").exists()
+                || project_root.join(".cursor").join("rules").is_dir()
+                || project_root.join(".cursor").join("mcp.json").exists()
+        }
+        Runtime::Copilot => {
+            project_root
+                .join(".github")
+                .join("copilot-instructions.md")
+                .exists()
+                || project_root.join(".github").join("instructions").is_dir()
+                || project_root.join(".vscode").join("mcp.json").exists()
+        }
     }
 }
 
-/// Detects configuration markers for tools outside v1.0.0's three modeled profiles.
+/// Detects configuration markers for tools outside modeled profiles.
 /// Does NOT treat `AGENTS.md` as a Codex-only marker because Antigravity and OpenCode also use it.
 fn detect_unsupported_runtimes(project_root: &Path) -> Vec<&'static str> {
     let mut found = Vec::new();
-    if project_root.join(".cursorrules").exists()
-        || project_root.join(".cursor").join("rules").is_dir()
-        || project_root.join(".cursor").join("mcp.json").exists()
-    {
-        found.push("cursor");
-    }
-    if project_root
-        .join(".github")
-        .join("copilot-instructions.md")
-        .exists()
-        || project_root.join(".github").join("instructions").is_dir()
-    {
-        found.push("copilot");
-    }
     if project_root.join(".codex").is_dir() {
         found.push("codex");
     }
@@ -283,7 +285,82 @@ pub fn detect_runtime(project_root: &Path) -> Runtime {
     if runtime_detected(project_root, Runtime::Antigravity) {
         return Runtime::Antigravity;
     }
+    if runtime_detected(project_root, Runtime::Cursor) {
+        return Runtime::Cursor;
+    }
+    if runtime_detected(project_root, Runtime::Copilot) {
+        return Runtime::Copilot;
+    }
     Runtime::Antigravity
+}
+
+/// Returns every detected supported runtime in deterministic precedence order,
+/// falling back to `[Runtime::Antigravity]` if no marker is present.
+pub fn detect_all_runtimes(project_root: &Path) -> Vec<Runtime> {
+    let mut found = Vec::new();
+    for rt in [
+        Runtime::Claude,
+        Runtime::OpenCode,
+        Runtime::Antigravity,
+        Runtime::Cursor,
+        Runtime::Copilot,
+    ] {
+        if runtime_detected(project_root, rt) {
+            found.push(rt);
+        }
+    }
+    if found.is_empty() {
+        found.push(Runtime::Antigravity);
+    }
+    found
+}
+
+pub(crate) fn load_primary_context_ir(
+    req: &AdapterRequest,
+    cfg: &AcgConfig,
+    pre_nested: Option<&fs_safe::NestedConfigDiscovery>,
+) -> ContextIr {
+    let runtime = match req.runtime_select {
+        RuntimeSelect::Auto => detect_runtime(&req.project_root),
+        RuntimeSelect::Explicit(rt) => rt,
+    };
+
+    let mut budget = ReadBudget::new();
+    let mut walk_cache = WalkCache::new();
+    match runtime {
+        Runtime::Antigravity => antigravity::load_antigravity_with_nested(
+            req,
+            cfg,
+            &mut budget,
+            &mut walk_cache,
+            pre_nested,
+        ),
+        Runtime::Claude => {
+            claude::load_claude_with_nested(req, cfg, &mut budget, &mut walk_cache, pre_nested)
+        }
+        Runtime::OpenCode => opencode::load_opencode(req, cfg, &mut budget, &mut walk_cache),
+        Runtime::Cursor => cursor::load_cursor(req, cfg, &mut budget, &mut walk_cache),
+        Runtime::Copilot => copilot::load_copilot(req, cfg, &mut budget, &mut walk_cache),
+    }
+}
+
+pub(crate) fn populate_project_security_union_only(
+    req: &AdapterRequest,
+    cfg: &AcgConfig,
+    pre_nested: (&fs_safe::NestedConfigDiscovery, &[SkipEntry]),
+) -> ContextIr {
+    let mut ir = req.initial_context(Runtime::Antigravity, &[]);
+    let mut budget = ReadBudget::new();
+    let mut walk_cache = WalkCache::new();
+    union::populate_three_runtime_security_union(
+        &mut ir,
+        req,
+        cfg,
+        &mut budget,
+        &mut walk_cache,
+        Some(pre_nested),
+    );
+    ir
 }
 
 pub fn load_context_ir(req: &AdapterRequest, cfg: &AcgConfig) -> ContextIr {
@@ -294,21 +371,50 @@ pub fn load_context_ir(req: &AdapterRequest, cfg: &AcgConfig) -> ContextIr {
 
     let mut budget = ReadBudget::new();
     let mut walk_cache = WalkCache::new();
+    let mut nested_skips = Vec::new();
+    let pre_nested = if matches!(req.scope, Scope::Project | Scope::Effective) {
+        Some(fs_safe::discover_nested_agent_configs(
+            &req.project_root,
+            true,
+            &mut nested_skips,
+        ))
+    } else {
+        None
+    };
     let mut ir = match runtime {
-        Runtime::Antigravity => {
-            antigravity::load_antigravity(req, cfg, &mut budget, &mut walk_cache)
-        }
-        Runtime::Claude => claude::load_claude(req, cfg, &mut budget, &mut walk_cache),
+        Runtime::Antigravity => antigravity::load_antigravity_with_nested(
+            req,
+            cfg,
+            &mut budget,
+            &mut walk_cache,
+            pre_nested.as_ref(),
+        ),
+        Runtime::Claude => claude::load_claude_with_nested(
+            req,
+            cfg,
+            &mut budget,
+            &mut walk_cache,
+            pre_nested.as_ref(),
+        ),
         Runtime::OpenCode => opencode::load_opencode(req, cfg, &mut budget, &mut walk_cache),
+        Runtime::Cursor => cursor::load_cursor(req, cfg, &mut budget, &mut walk_cache),
+        Runtime::Copilot => copilot::load_copilot(req, cfg, &mut budget, &mut walk_cache),
     };
 
-    // P0-1 / P0-2 / P0-3: ALWAYS run R09 over the union of all 3 runtimes' in-scope artifacts
-    // (including cross-runtime include/import/instruction targets and all 3 user roots).
-    union::populate_three_runtime_security_union(&mut ir, req, cfg, &mut budget, &mut walk_cache);
+    // Always run R09 over the union of all supported runtimes' in-scope artifacts
+    // (including cross-runtime include/import/instruction targets and user roots).
+    union::populate_three_runtime_security_union(
+        &mut ir,
+        req,
+        cfg,
+        &mut budget,
+        &mut walk_cache,
+        pre_nested.as_ref().map(|d| (d, nested_skips.as_slice())),
+    );
 
     if matches!(req.runtime_select, RuntimeSelect::Auto) {
         let mut unevaluated: Vec<Runtime> = Vec::new();
-        for rt in [Runtime::Antigravity, Runtime::Claude, Runtime::OpenCode] {
+        for &rt in capabilities::ALL_SUPPORTED_RUNTIMES {
             if rt != runtime && runtime_detected(&req.project_root, rt) {
                 unevaluated.push(rt);
             }
@@ -353,6 +459,9 @@ fn user_root_available(root: &Path, label: Option<&str>, skips: &mut Vec<SkipEnt
 }
 
 pub fn default_user_config_root(runtime: Runtime) -> Option<PathBuf> {
+    if !runtime.capabilities().supports_user_dotdir {
+        return None;
+    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)?;
@@ -360,6 +469,8 @@ pub fn default_user_config_root(runtime: Runtime) -> Option<PathBuf> {
         Runtime::Antigravity => home.join(".gemini").join("config"),
         Runtime::Claude => home.join(".claude"),
         Runtime::OpenCode => home.join(".config").join("opencode"),
+        Runtime::Cursor => home.join(".cursor"),
+        Runtime::Copilot => return None,
     })
 }
 
@@ -375,6 +486,21 @@ pub(crate) fn default_user_config_files() -> Vec<PathBuf> {
         home.join(".gemini").join("AGENTS.md"),
         home.join(".claude.json"),
     ]
+}
+
+pub(crate) fn json_mode_for_path(rel_path: &str) -> JsonMode {
+    let low = rel_path.to_ascii_lowercase().replace('\\', "/");
+    let fname = low.rsplit('/').next().unwrap_or(low.as_str());
+    if low.ends_with(".jsonc")
+        || fname == "opencode.json"
+        || fname == "mcp.json"
+        || low.ends_with(".cursor/mcp.json")
+        || low.ends_with(".vscode/mcp.json")
+    {
+        JsonMode::Jsonc
+    } else {
+        JsonMode::Strict
+    }
 }
 
 pub(crate) fn file_name_eq_ascii(path: &Path, expected: &str) -> bool {

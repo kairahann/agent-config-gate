@@ -86,7 +86,7 @@ fn unsupported_runtime_notice(report: &ScanReport) -> Option<String> {
         None
     } else {
         Some(format!(
-            "Note: detected unsupported runtime config ({}); acg models Antigravity, Claude Code, and OpenCode only (pass --runtime <profile> to silence).",
+            "Note: detected unsupported runtime config ({}); acg models Antigravity, Claude Code, OpenCode, Cursor, and GitHub Copilot only (pass --runtime <profile> to silence).",
             names.join(", ")
         ))
     }

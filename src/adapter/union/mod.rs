@@ -20,7 +20,7 @@ struct UnionCandidate {
     user_root_label: Option<&'static str>,
 }
 
-/// Discovers in-scope config & Markdown artifacts across Antigravity, Claude Code, and OpenCode,
+/// Discovers in-scope config & Markdown artifacts across supported runtimes,
 /// expands cross-runtime includes/@imports/instructions, and fail-closed validates all JSON/JSONC
 /// union files so `--runtime auto` spoofing or `--scope user` can NEVER hide secrets from `R09`.
 pub(super) fn populate_three_runtime_security_union(
@@ -29,9 +29,10 @@ pub(super) fn populate_three_runtime_security_union(
     cfg: &AcgConfig,
     budget: &mut ReadBudget,
     walk_cache: &mut WalkCache,
+    pre_nested: Option<(&fs_safe::NestedConfigDiscovery, &[SkipEntry])>,
 ) {
-    // P1-15: Disable cached subtree reuse during the security-union pass so files created mid-scan
-    // are never missed by R09.
+    // Disable cached subtree reuse during the security-union walk of discovered config dirs
+    // so files created mid-scan are never missed by R09.
     walk_cache.disable_subtree_reuse();
 
     let mut seen_exact: BTreeSet<Vec<OsString>> = BTreeSet::new();
@@ -55,7 +56,7 @@ pub(super) fn populate_three_runtime_security_union(
             Runtime::Claude => {
                 primary_expanded.insert((key.clone(), ExpandSyntax::ClaudeImport));
             }
-            Runtime::OpenCode => {}
+            Runtime::OpenCode | Runtime::Cursor | Runtime::Copilot => {}
         }
         if seen_canon.insert(key) {
             ir.security_union_files.push(file.clone());
@@ -103,7 +104,7 @@ pub(super) fn populate_three_runtime_security_union(
             Runtime::Claude => {
                 primary_expanded.insert((key.clone(), ExpandSyntax::ClaudeImport));
             }
-            Runtime::OpenCode => {}
+            Runtime::OpenCode | Runtime::Cursor | Runtime::Copilot => {}
         }
         if seen_canon.insert(key) {
             ir.security_union_files.push(inc.clone());
@@ -134,6 +135,7 @@ pub(super) fn populate_three_runtime_security_union(
             req.user_root_override.is_some(),
             req.ancestor_stop_root.as_deref(),
             walk_cache,
+            pre_nested,
             &mut candidates,
             &mut ir.skips,
         );
@@ -192,7 +194,7 @@ pub(super) fn populate_three_runtime_security_union(
         &mut seen_canon,
     );
 
-    // P1-6: Validate EVERY deduplicated .json / .jsonc / config file in security_union_files once.
+    // Validate EVERY deduplicated .json / .jsonc / config file in security_union_files once.
     expand::validate_all_union_json_files(ir);
 }
 
@@ -202,7 +204,12 @@ fn collect_default_user_roots(
     candidates: &mut Vec<UnionCandidate>,
     skips: &mut Vec<SkipEntry>,
 ) {
-    for rt in [Runtime::Antigravity, Runtime::Claude, Runtime::OpenCode] {
+    for rt in [
+        Runtime::Antigravity,
+        Runtime::Claude,
+        Runtime::OpenCode,
+        Runtime::Cursor,
+    ] {
         let label = if rt == primary_rt {
             None
         } else {
@@ -210,6 +217,8 @@ fn collect_default_user_roots(
                 Runtime::Antigravity => "antigravity-user",
                 Runtime::Claude => "claude-user",
                 Runtime::OpenCode => "opencode-user",
+                Runtime::Cursor => "cursor-user",
+                Runtime::Copilot => "copilot-user",
             })
         };
         let Some(uroot) = default_user_config_root(rt) else {
@@ -224,7 +233,7 @@ fn collect_default_user_roots(
                 let display_base = parent.parent().unwrap_or(parent);
                 for name in ["GEMINI.md", "AGENTS.md"] {
                     let p = parent.join(name);
-                    if p.exists() || fs::symlink_metadata(&p).is_ok() {
+                    if fs::symlink_metadata(&p).is_ok() {
                         candidates.push(UnionCandidate {
                             path: p,
                             base: display_base.to_path_buf(),
@@ -237,7 +246,7 @@ fn collect_default_user_roots(
             }
             Runtime::Claude => {
                 let cj = parent.join(".claude.json");
-                if cj.exists() || fs::symlink_metadata(&cj).is_ok() {
+                if fs::symlink_metadata(&cj).is_ok() {
                     candidates.push(UnionCandidate {
                         path: cj,
                         base: parent.to_path_buf(),
@@ -247,7 +256,7 @@ fn collect_default_user_roots(
                     });
                 }
             }
-            Runtime::OpenCode => {}
+            Runtime::OpenCode | Runtime::Cursor | Runtime::Copilot => {}
         }
     }
 }
@@ -291,6 +300,8 @@ fn collect_user_root_candidates(
         (".mcp.json", ArtifactKind::McpConfig),
         ("opencode.json", ArtifactKind::McpConfig),
         ("opencode.jsonc", ArtifactKind::McpConfig),
+        ("mcp.json", ArtifactKind::McpConfig),
+        (".cursorrules", ArtifactKind::RuleRoot),
         ("hooks.json", ArtifactKind::HooksConfig),
         ("settings.json", ArtifactKind::Settings),
         ("settings.local.json", ArtifactKind::Settings),
@@ -300,12 +311,36 @@ fn collect_user_root_candidates(
     ];
     for (name, kind) in direct_files {
         let p = uroot.join(name);
-        if p.exists() || fs::symlink_metadata(&p).is_ok() {
+        if fs::symlink_metadata(&p).is_ok() {
             candidates.push(UnionCandidate {
                 path: p,
                 base: base.to_path_buf(),
                 layer: Layer::User,
                 kind,
+                user_root_label,
+            });
+        }
+    }
+    // Also inspect direct top-level .env/.env.*/.yaml/.yml/.toml files inside user config roots
+    // (e.g. ~/.claude/.env) without walking arbitrary parent HOME directories.
+    if let Ok(read_dir) = fs::read_dir(uroot) {
+        let mut extras: Vec<PathBuf> = read_dir
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                is_env_yaml_toml_file(p)
+                    && fs::symlink_metadata(p)
+                        .map(|m| !m.is_dir())
+                        .unwrap_or(false)
+            })
+            .collect();
+        extras.sort();
+        for p in extras {
+            candidates.push(UnionCandidate {
+                path: p,
+                base: base.to_path_buf(),
+                layer: Layer::User,
+                kind: ArtifactKind::OtherSecurity,
                 user_root_label,
             });
         }
@@ -350,18 +385,20 @@ fn collect_user_root_candidates(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_project_union_candidates(
     project: &Path,
     scope: Scope,
     hermetic_root: bool,
     ancestor_stop_root: Option<&Path>,
     walk_cache: &mut WalkCache,
+    pre_nested: Option<(&fs_safe::NestedConfigDiscovery, &[SkipEntry])>,
     candidates: &mut Vec<UnionCandidate>,
     skips: &mut Vec<SkipEntry>,
 ) {
     let mut dirs_to_scan: Vec<PathBuf> = vec![project.to_path_buf()];
 
-    // P1-3: In Effective scope (unless bounded by hermetic --root without explicit ancestor_stop_root),
+    // In Effective scope (unless bounded by hermetic --root without explicit ancestor_stop_root),
     // walk ancestor directories up to git root (or ancestor_stop_root) so 3-runtime union coverage matches adapters.
     let allow_ancestors =
         scope == Scope::Effective && (!hermetic_root || ancestor_stop_root.is_some());
@@ -397,6 +434,7 @@ fn collect_project_union_candidates(
         (".mcp.json", ArtifactKind::McpConfig),
         ("opencode.json", ArtifactKind::McpConfig),
         ("opencode.jsonc", ArtifactKind::McpConfig),
+        (".cursorrules", ArtifactKind::RuleRoot),
     ];
     let dot_dirs = [
         ".agents",
@@ -405,12 +443,13 @@ fn collect_project_union_candidates(
         "_agent",
         ".claude",
         ".opencode",
+        ".cursor",
     ];
 
     for dir in &dirs_to_scan {
         for (name, kind) in root_files {
             let p = dir.join(name);
-            if p.exists() || fs::symlink_metadata(&p).is_ok() {
+            if fs::symlink_metadata(&p).is_ok() {
                 candidates.push(UnionCandidate {
                     path: p,
                     base: project.to_path_buf(),
@@ -467,20 +506,91 @@ fn collect_project_union_candidates(
         }
     }
 
-    let nested = fs_safe::discover_nested_agent_configs(project, true, skips);
-    for f in nested.files {
+    // Exact GitHub Copilot & VS Code MCP paths ONLY (NEVER walk .github/ or .vscode/ or touch .github/workflows/).
+    let gh_dir = project.join(".github");
+    if matches!(fs_safe::is_symlink_or_junction(&gh_dir), Ok(true)) {
+        skips.push(SkipEntry::new(
+            crate::model::SkipCode::SymlinkSkipped,
+            Some(".github".to_string()),
+            "Skipped symlink/junction .github directory.",
+        ));
+    } else {
+        let gh_root = gh_dir.join("copilot-instructions.md");
+        if fs::symlink_metadata(&gh_root).is_ok() {
+            candidates.push(UnionCandidate {
+                path: gh_root,
+                base: project.to_path_buf(),
+                layer: Layer::Project,
+                kind: ArtifactKind::RuleRoot,
+                user_root_label: None,
+            });
+        }
+        let gh_instr = gh_dir.join("instructions");
+        if fs::symlink_metadata(&gh_instr).is_ok() {
+            let mut walked = Vec::new();
+            fs_safe::walk_dir_sorted_cached(
+                &gh_instr,
+                project,
+                fs_safe::MAX_DEPTH,
+                walk_cache,
+                &mut walked,
+                skips,
+            );
+            for f in walked {
+                candidates.push(UnionCandidate {
+                    kind: classify_security_union_file(&f),
+                    path: f,
+                    base: project.to_path_buf(),
+                    layer: Layer::Project,
+                    user_root_label: None,
+                });
+            }
+        }
+    }
+    let vscode_dir = project.join(".vscode");
+    if matches!(fs_safe::is_symlink_or_junction(&vscode_dir), Ok(true)) {
+        skips.push(SkipEntry::new(
+            crate::model::SkipCode::SymlinkSkipped,
+            Some(".vscode".to_string()),
+            "Skipped symlink/junction .vscode directory.",
+        ));
+    } else {
+        let vs_mcp = vscode_dir.join("mcp.json");
+        if fs::symlink_metadata(&vs_mcp).is_ok() {
+            candidates.push(UnionCandidate {
+                path: vs_mcp,
+                base: project.to_path_buf(),
+                layer: Layer::Project,
+                kind: ArtifactKind::McpConfig,
+                user_root_label: None,
+            });
+        }
+    }
+
+    let owned_nested;
+    let nested = match pre_nested {
+        Some((d, pre_skips)) => {
+            skips.extend(pre_skips.iter().cloned());
+            d
+        }
+        None => {
+            owned_nested = fs_safe::discover_nested_agent_configs(project, true, skips);
+            &owned_nested
+        }
+    };
+    for f in &nested.files {
         candidates.push(UnionCandidate {
-            kind: classify_security_union_file(&f),
-            path: f,
+            kind: classify_security_union_file(f),
+            path: f.clone(),
             base: project.to_path_buf(),
             layer: Layer::Project,
             user_root_label: None,
         });
     }
-    for cfg_dir in nested.config_dirs {
+    for cfg_dir in &nested.config_dirs {
         let mut walked = Vec::new();
         fs_safe::walk_dir_sorted_cached(
-            &cfg_dir,
+            cfg_dir,
             project,
             fs_safe::MAX_DEPTH,
             walk_cache,
@@ -507,13 +617,19 @@ pub(super) fn classify_security_union_file(path: &Path) -> ArtifactKind {
         .to_ascii_lowercase();
     if matches!(
         fname.as_str(),
-        "agents.md" | "gemini.md" | "claude.md" | "claude.local.md"
+        "agents.md"
+            | "gemini.md"
+            | "claude.md"
+            | "claude.local.md"
+            | ".cursorrules"
+            | "copilot-instructions.md"
     ) {
         ArtifactKind::RuleRoot
     } else if fname == "skill.md" {
         ArtifactKind::Skill
     } else if fname == "mcp_config.json"
         || fname == ".mcp.json"
+        || fname == "mcp.json"
         || fname == "opencode.json"
         || fname == "opencode.jsonc"
     {
@@ -538,11 +654,39 @@ pub(super) fn classify_security_union_file(path: &Path) -> ArtifactKind {
     }
 }
 
-fn is_scannable_artifact_ext(path: &Path) -> bool {
+pub(super) fn is_env_yaml_toml_file(path: &Path) -> bool {
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname == ".env" || fname.starts_with(".env.") {
+        return true;
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(ext.as_str(), "md" | "json" | "jsonc" | "txt")
+    matches!(ext.as_str(), "yaml" | "yml" | "toml")
+}
+
+fn is_scannable_artifact_ext(path: &Path) -> bool {
+    if is_env_yaml_toml_file(path) {
+        return true;
+    }
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname == ".cursorrules" {
+        return true;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "md" | "mdc" | "json" | "jsonc" | "txt")
 }

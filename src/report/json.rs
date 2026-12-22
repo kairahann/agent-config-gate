@@ -114,6 +114,11 @@ pub fn render_json_v1(report: &ScanReport) -> String {
             );
             let _ = writeln!(
                 out,
+                "    \"findingsEscalated\": {},",
+                cmp.findings_escalated
+            );
+            let _ = writeln!(
+                out,
                 "    \"dailyProxyTokensDelta\": {}",
                 cmp.daily_proxy_tokens_delta
             );

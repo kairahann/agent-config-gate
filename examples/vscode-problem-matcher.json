@@ -1,0 +1,19 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "acg",
+      "fileLocation": ["relative", "${workspaceFolder}"],
+      "pattern": [
+        {
+          "regexp": "^\\s*\\[(error|warn|info)\\]\\s+(R\\d+[a-z]?)\\s+([^:\\s]+):(\\d+):(\\d+)\\s+-\\s+(.*)$",
+          "severity": 1,
+          "code": 2,
+          "file": 3,
+          "line": 4,
+          "column": 5,
+          "message": 6
+        }
+      ]
+    }
+  ]
+}

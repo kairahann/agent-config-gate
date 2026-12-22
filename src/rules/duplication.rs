@@ -29,7 +29,7 @@ struct Occurrences<'a> {
 
 /// R02: Normalized exact duplicate lines (`trim + collapse-ws + ASCII-lowercase`, >= 25 B),
 /// skipping code fences, 4-space indented code, inline-code-only lines, and Markdown table separators.
-/// Never echoes raw line text into messages (P0-3).
+/// Never echoes raw line text into messages.
 pub(crate) fn run_r02(ir: &ContextIr, cache: &mut RuleParseCache<'_>, findings: &mut Vec<Finding>) {
     let mut seen = BTreeMap::new();
 
@@ -62,12 +62,16 @@ pub(crate) fn run_r02(ir: &ContextIr, cache: &mut RuleParseCache<'_>, findings: 
         );
     }
 
-    let mut ord_by_file: BTreeMap<(Layer, &str), usize> = BTreeMap::new();
+    let mut ord_by_key: BTreeMap<(Layer, &str, String), usize> = BTreeMap::new();
 
-    for occs in seen.into_values() {
+    for (norm_line, occs) in seen {
+        let line_hash = crate::rules::hash_anchor(&norm_line);
+        let anchor = format!("dup_line:{line_hash}");
         let (first_file, first_line) = occs.first;
         for dup in occs.duplicates {
-            let next = ord_by_file.entry((dup.layer, dup.file)).or_default();
+            let next = ord_by_key
+                .entry((dup.layer, dup.file, line_hash.clone()))
+                .or_default();
             let ord = *next;
             *next += 1;
 
@@ -84,7 +88,7 @@ pub(crate) fn run_r02(ir: &ContextIr, cache: &mut RuleParseCache<'_>, findings: 
 
             findings.push(Finding {
                 rule_id: "R02".to_string(),
-                fingerprint: make_fingerprint("R02", dup.layer, Some(dup.file), "dup_line", ord),
+                fingerprint: make_fingerprint("R02", dup.layer, Some(dup.file), &anchor, ord),
                 severity: Severity::Warn,
                 category: Category::Duplication,
                 layer: dup.layer,

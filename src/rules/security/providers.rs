@@ -66,6 +66,76 @@ pub(super) const PROVIDERS: &[ProviderSpec] = &[
         label: "AWS access key ID",
     },
     ProviderSpec {
+        kind: "aws_session_access_key",
+        prefix: "ASIA",
+        label: "AWS temporary access key ID",
+    },
+    ProviderSpec {
+        kind: "gitlab_pat",
+        prefix: "glpat-",
+        label: "GitLab personal access token",
+    },
+    ProviderSpec {
+        kind: "gitlab_runner_token",
+        prefix: "glrt-",
+        label: "GitLab runner token",
+    },
+    ProviderSpec {
+        kind: "gitlab_deploy_token",
+        prefix: "gldt-",
+        label: "GitLab deploy token",
+    },
+    ProviderSpec {
+        kind: "npm_token",
+        prefix: "npm_",
+        label: "npm access token",
+    },
+    ProviderSpec {
+        kind: "pypi_token",
+        prefix: "pypi-",
+        label: "PyPI API token",
+    },
+    ProviderSpec {
+        kind: "slack_bot_token",
+        prefix: "xoxb-",
+        label: "Slack bot token",
+    },
+    ProviderSpec {
+        kind: "slack_user_token",
+        prefix: "xoxp-",
+        label: "Slack user token",
+    },
+    ProviderSpec {
+        kind: "slack_app_token",
+        prefix: "xoxa-",
+        label: "Slack app token",
+    },
+    ProviderSpec {
+        kind: "slack_refresh_token",
+        prefix: "xoxr-",
+        label: "Slack refresh token",
+    },
+    ProviderSpec {
+        kind: "huggingface_token",
+        prefix: "hf_",
+        label: "Hugging Face API token",
+    },
+    ProviderSpec {
+        kind: "stripe_secret_key",
+        prefix: "sk_live_",
+        label: "Stripe live secret key",
+    },
+    ProviderSpec {
+        kind: "stripe_restricted_key",
+        prefix: "rk_live_",
+        label: "Stripe live restricted key",
+    },
+    ProviderSpec {
+        kind: "sendgrid_api_key",
+        prefix: "SG.",
+        label: "SendGrid API key",
+    },
+    ProviderSpec {
         kind: "google_api_key",
         prefix: "AIza",
         label: "Google API key",
@@ -73,7 +143,7 @@ pub(super) const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         kind: "pem_private_key",
         prefix: "-----BEGIN ",
-        label: "PEM private key",
+        label: "PEM/PGP private key",
     },
 ];
 
@@ -87,7 +157,7 @@ pub(super) fn r09a_automaton() -> &'static AhoCorasick {
 }
 
 /// Central redaction helper used by `report::redact_string()` to guarantee zero secret leakage
-/// in ANY output string (P0-3). Fails closed: masks known-prefix runs even when near-valid,
+/// in ANY output string. Fails closed: masks known-prefix runs even when near-valid,
 /// and redacts any unprocessed tail on AC cap.
 pub fn redact_secrets_in_text(input: &str) -> String {
     let scan = r09a_automaton().find_all(input);
@@ -169,15 +239,53 @@ fn redact_near_provider_token(
         return None;
     }
     let mut end = body_start;
-    while end < bytes.len() && is_ghs_char(bytes[end]) {
-        end += 1;
-    }
-    while end > body_start && bytes[end - 1] == b'.' {
-        end -= 1;
-    }
-    let body_len = end - body_start;
-    if body_len < 16 {
-        return None;
+    match spec.kind {
+        "aws_access_key" | "aws_session_access_key" => {
+            // Restrict AWS near-redaction strictly to [A-Z0-9] so identifiers like AKIA_PACIFIC_*
+            // or ASIA_PACIFIC_* are never corrupted.
+            while end < bytes.len()
+                && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit())
+            {
+                end += 1;
+            }
+            if end - body_start < 16 || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "npm_token" | "huggingface_token" => {
+            // Strictly alphanumeric so env/config identifiers like npm_package_config_* or
+            // hf_transformers_cache_* are never corrupted.
+            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                end += 1;
+            }
+            if end - body_start < 20 || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "sendgrid_api_key" => {
+            while end < bytes.len() && is_ghs_char(bytes[end]) {
+                end += 1;
+            }
+            while end > body_start && bytes[end - 1] == b'.' {
+                end -= 1;
+            }
+            let body = &text[body_start..end];
+            if !is_valid_sendgrid_body(body) {
+                return None;
+            }
+        }
+        _ => {
+            while end < bytes.len() && is_ghs_char(bytes[end]) {
+                end += 1;
+            }
+            while end > body_start && bytes[end - 1] == b'.' {
+                end -= 1;
+            }
+            let body_len = end - body_start;
+            if body_len < 16 {
+                return None;
+            }
+        }
     }
     let len = end - start;
     Some((end, format!("{}***[REDACTED len={len}]", spec.prefix)))
@@ -248,13 +356,85 @@ pub(super) fn validate_provider_token(
                 return None;
             }
         }
-        "aws_access_key" => {
+        "aws_access_key" | "aws_session_access_key" => {
             while end < bytes.len()
                 && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit())
             {
                 end += 1;
             }
             if end - body_start != 16 || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "gitlab_pat" | "gitlab_runner_token" | "gitlab_deploy_token" => {
+            while end < bytes.len() && (is_token_url_char(bytes[end]) || bytes[end] == b'.') {
+                end += 1;
+            }
+            let body_len = end - body_start;
+            if !(20..=255).contains(&body_len) || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "npm_token" => {
+            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                end += 1;
+            }
+            let body_len = end - body_start;
+            if !(36..=64).contains(&body_len) || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "pypi_token" => {
+            while end < bytes.len() && is_token_url_char(bytes[end]) {
+                end += 1;
+            }
+            let body = &text[body_start..end];
+            if !(40..=256).contains(&body.len())
+                || (!body.starts_with("AgEI") && body.len() < 60)
+                || has_token_suffix_char(text, end)
+            {
+                return None;
+            }
+        }
+        "slack_bot_token" | "slack_user_token" | "slack_app_token" | "slack_refresh_token" => {
+            while end < bytes.len() && is_token_url_char(bytes[end]) {
+                end += 1;
+            }
+            let body = &text[body_start..end];
+            if !(20..=256).contains(&body.len())
+                || !body.contains('-')
+                || has_token_suffix_char(text, end)
+            {
+                return None;
+            }
+        }
+        "huggingface_token" => {
+            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                end += 1;
+            }
+            let body_len = end - body_start;
+            if !(30..=128).contains(&body_len) || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "stripe_secret_key" | "stripe_restricted_key" => {
+            while end < bytes.len() && is_token_url_char(bytes[end]) {
+                end += 1;
+            }
+            let body_len = end - body_start;
+            if !(24..=256).contains(&body_len) || has_token_suffix_char(text, end) {
+                return None;
+            }
+        }
+        "sendgrid_api_key" => {
+            while end < bytes.len() && is_ghs_char(bytes[end]) {
+                end += 1;
+            }
+            while end > body_start && bytes[end - 1] == b'.' {
+                end -= 1;
+            }
+            let body = &text[body_start..end];
+            if !is_valid_sendgrid_body(body) || has_token_suffix_char(text, end) {
                 return None;
             }
         }
@@ -289,6 +469,18 @@ fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
     b
 }
 
+fn find_private_key_header_end(line: &str) -> Option<(usize, &'static str)> {
+    for (marker, end_marker) in [
+        ("PRIVATE KEY-----", "PRIVATE KEY-----"),
+        ("PGP PRIVATE KEY BLOCK-----", "PGP PRIVATE KEY BLOCK-----"),
+    ] {
+        if let Some(pos) = line.find(marker) {
+            return Some((pos, end_marker));
+        }
+    }
+    None
+}
+
 fn validate_pem_private_key(
     text: &str,
     start: usize,
@@ -298,7 +490,7 @@ fn validate_pem_private_key(
     let hdr_window = &rest[..floor_char_boundary(rest, MAX_PEM_HEADER_SCAN)];
     let line_end = hdr_window.find('\n').unwrap_or(hdr_window.len());
     let header_tail = &hdr_window[..line_end];
-    let marker_pos = header_tail.find("PRIVATE KEY-----")?;
+    let (marker_pos, marker) = find_private_key_header_end(header_tail)?;
     let mid = &header_tail[..marker_pos];
     if mid.len() > 32
         || !mid
@@ -307,7 +499,7 @@ fn validate_pem_private_key(
     {
         return None;
     }
-    let mut end = body_start + marker_pos + "PRIVATE KEY-----".len();
+    let mut end = body_start + marker_pos + marker.len();
     let after_header = &text[end..];
     let body_window = &after_header[..floor_char_boundary(after_header, MAX_PEM_BODY_SCAN)];
     if let Some(end_rel) = body_window.find("-----END ") {
@@ -318,8 +510,8 @@ fn validate_pem_private_key(
             let end_hdr =
                 &end_line_slice[..floor_char_boundary(end_line_slice, MAX_PEM_HEADER_SCAN + 16)];
             let eol = end_hdr.find('\n').unwrap_or(end_hdr.len());
-            if let Some(after_end) = end_hdr[..eol].find("PRIVATE KEY-----") {
-                end = end + end_rel + after_end + "PRIVATE KEY-----".len();
+            if let Some((after_end, end_marker)) = find_private_key_header_end(&end_hdr[..eol]) {
+                end = end + end_rel + after_end + end_marker.len();
             }
         }
     }
@@ -377,7 +569,9 @@ fn extend_unterminated_pem_for_redaction(
         if line.starts_with("-----BEGIN ") {
             break;
         }
-        if line.starts_with("-----END ") && line.contains("PRIVATE KEY-----") {
+        if line.starts_with("-----END ")
+            && (line.contains("PRIVATE KEY-----") || line.contains("PGP PRIVATE KEY BLOCK-----"))
+        {
             end = line_end;
             break;
         }
@@ -414,7 +608,13 @@ fn extend_unterminated_pem_for_redaction(
 }
 
 fn is_pem_header_metadata_line(line: &str) -> bool {
-    line.starts_with("Proc-Type:") || line.starts_with("DEK-Info:")
+    line.starts_with("Proc-Type:")
+        || line.starts_with("DEK-Info:")
+        || line.starts_with("Version:")
+        || line.starts_with("Comment:")
+        || line.starts_with("MessageID:")
+        || line.starts_with("Hash:")
+        || line.starts_with("Charset:")
 }
 
 fn is_pem_body_token(line: &str) -> bool {
@@ -428,6 +628,17 @@ fn is_pem_body_token(line: &str) -> bool {
             .any(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
         && !line.contains("  ")
         && line.split_whitespace().count() == 1
+}
+
+fn is_valid_sendgrid_body(body: &str) -> bool {
+    let mut parts = body.split('.');
+    let (Some(p1), Some(p2), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    p1.len() == 22
+        && p2.len() == 43
+        && p1.bytes().all(is_token_url_char)
+        && p2.bytes().all(is_token_url_char)
 }
 
 fn is_valid_ghs_body(body: &str) -> bool {
@@ -499,8 +710,10 @@ const PROVIDER_GENERIC_DOC_WORDS: &[&str] = &[
 /// Never exempts a real-format token merely because it contains a placeholder substring or short
 /// repeated run (e.g. `ghp_SampleZZZZ...`, `sk-proj-fake1234...`, `ghp_xxxx0123...`).
 pub(super) fn is_placeholder_token(full_token: &str, body: &str) -> bool {
-    // Canonical AWS documentation example access key ID
-    if full_token.starts_with("AKIA") && body == "IOSFODNN7EXAMPLE" {
+    // Canonical AWS documentation example access key IDs
+    if (full_token.starts_with("AKIA") || full_token.starts_with("ASIA"))
+        && body == "IOSFODNN7EXAMPLE"
+    {
         return true;
     }
     if body.is_empty() {

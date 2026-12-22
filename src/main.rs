@@ -5,7 +5,7 @@ use std::panic;
 use std::process;
 
 fn main() {
-    // P0-3: Install custom panic hook BEFORE any file or argument I/O so default hook
+    // Install custom panic hook BEFORE any file or argument I/O so default hook
     // NEVER prints panic payloads (which could contain repo bytes/secrets) to stderr.
     panic::set_hook(Box::new(|info| {
         let loc = info

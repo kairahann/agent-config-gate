@@ -7,8 +7,9 @@ use crate::model::{
     ArtifactKind, Category, ContextIr, Finding, Layer, LoadedFile, Range, RelatedLocation,
     SavingsScope, Severity,
 };
-use crate::parse::json::{parse_json, JsonMode, JsonNode};
+use crate::parse::json::{parse_json, JsonNode};
 use crate::rules::make_fingerprint;
+use crate::rules::shell_spec;
 
 pub const MCP_CATALOG_STAMP: &str = "catalog-2026.12";
 
@@ -111,18 +112,29 @@ pub fn run_r04(
     strict_path: bool,
     findings: &mut Vec<Finding>,
 ) -> McpAnalysisResult {
+    run_r04_inner(ir, cfg, no_path_probe, strict_path, true, findings)
+}
+
+pub(crate) fn analyze_mcp_budget_only(ir: &ContextIr, cfg: &AcgConfig) -> McpAnalysisResult {
+    let mut ignored = Vec::new();
+    run_r04_inner(ir, cfg, true, false, false, &mut ignored)
+}
+
+fn run_r04_inner(
+    ir: &ContextIr,
+    cfg: &AcgConfig,
+    no_path_probe: bool,
+    strict_path: bool,
+    emit_findings: bool,
+    findings: &mut Vec<Finding>,
+) -> McpAnalysisResult {
     // Resolve effective server definitions with cross-layer shadowing (User -> Project override by name).
     let mut effective_servers: BTreeMap<String, (&LoadedFile, ParsedServer)> = BTreeMap::new();
     for file in &ir.other_files {
         if file.kind != ArtifactKind::McpConfig {
             continue;
         }
-        let low = file.rel_path.to_ascii_lowercase();
-        let mode = if low.ends_with(".jsonc") || low.ends_with("opencode.json") {
-            JsonMode::Jsonc
-        } else {
-            JsonMode::Strict
-        };
+        let mode = crate::adapter::json_mode_for_path(&file.rel_path);
         let Ok(root) = parse_json(&file.content, mode) else {
             continue;
         };
@@ -165,6 +177,16 @@ pub fn run_r04(
             eager_max_total = eager_max_total.saturating_add(smax);
         }
 
+        if !emit_findings {
+            continue;
+        }
+        let r04a_enabled = !cfg
+            .disabled_rules
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case("R04a") || r.eq_ignore_ascii_case("R04"));
+        if r04a_enabled {
+            emit_unpinned_mcp_package_finding(file, srv, &safe_name, &mut ord_by_file, findings);
+        }
         if let Some(cat) = matched {
             if cat.is_browser {
                 browser_servers.push((safe_name.clone(), file.rel_path.clone(), srv.range));
@@ -175,14 +197,15 @@ pub fn run_r04(
                     .iter()
                     .any(|a| a.contains("--read-only") || a.contains("--toolsets"));
                 if !has_opt {
-                    let ord = next_file_ord(&mut ord_by_file, &file.rel_path);
+                    let anchor = format!("catalog_hint:{safe_name}");
+                    let ord = next_anchor_ord(&mut ord_by_file, &file.rel_path, &anchor);
                     findings.push(Finding {
                         rule_id: "R04".to_string(),
                         fingerprint: make_fingerprint(
                             "R04",
                             file.layer,
                             Some(&file.rel_path),
-                            &format!("catalog_hint:{safe_name}"),
+                            &anchor,
                             ord,
                         ),
                         severity: Severity::Info,
@@ -212,7 +235,8 @@ pub fn run_r04(
                     continue;
                 }
                 if !is_executable_file_available(cmd, &file.abs_path) {
-                    let ord = next_file_ord(&mut ord_by_file, &file.rel_path);
+                    let anchor = format!("path_missing:{safe_name}");
+                    let ord = next_anchor_ord(&mut ord_by_file, &file.rel_path, &anchor);
                     let safe_cmd = sanitize_cmd_label(cmd);
                     findings.push(Finding {
                         rule_id: "R04".to_string(),
@@ -220,7 +244,7 @@ pub fn run_r04(
                             "R04",
                             file.layer,
                             Some(&file.rel_path),
-                            &format!("path_missing:{safe_name}"),
+                            &anchor,
                             ord,
                         ),
                         severity: if strict_path {
@@ -248,6 +272,13 @@ pub fn run_r04(
                 }
             }
         }
+    }
+
+    if !emit_findings {
+        return McpAnalysisResult {
+            est_token_range: [min_total, max_total],
+            active_count,
+        };
     }
 
     if active_count > cfg.budgets.max_active_mcp_servers {
@@ -352,11 +383,454 @@ pub fn run_r04(
     }
 }
 
-fn next_file_ord(ord_by_file: &mut BTreeMap<String, usize>, rel: &str) -> usize {
-    let e = ord_by_file.entry(rel.to_string()).or_insert(0);
+fn next_anchor_ord(ord_by_key: &mut BTreeMap<String, usize>, rel: &str, anchor: &str) -> usize {
+    let key = format!("{rel}\0{anchor}");
+    let e = ord_by_key.entry(key).or_insert(0);
     let cur = *e;
     *e += 1;
     cur
+}
+
+fn emit_unpinned_mcp_package_finding(
+    file: &LoadedFile,
+    srv: &ParsedServer,
+    safe_name: &str,
+    ord_by_file: &mut BTreeMap<String, usize>,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(ref cmd) = srv.command else {
+        return;
+    };
+    let bin = Path::new(cmd)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(cmd)
+        .to_ascii_lowercase();
+    let is_direct_runner = matches!(
+        bin.as_str(),
+        "npx" | "npx.cmd" | "npx.exe" | "npx.ps1" | "uvx" | "uvx.cmd" | "uvx.exe" | "uvx.ps1"
+    );
+    let (eff_bin, eff_args): (String, Vec<String>) = if is_direct_runner {
+        (bin.clone(), srv.args.clone())
+    } else if let Some((rb, ra)) = extract_wrapped_runner(&bin, &srv.args) {
+        (rb, ra)
+    } else {
+        return;
+    };
+    let Some(pkg) = select_risky_package_arg(&eff_args, eff_bin.starts_with("uvx")) else {
+        return;
+    };
+    if is_local_or_pinned_package(pkg) {
+        return;
+    }
+    let is_floating_tag = is_floating_latest_tag(pkg);
+    let severity = if is_floating_tag {
+        Severity::Warn
+    } else {
+        Severity::Info
+    };
+    let safe_pkg = if pkg.contains("://") || pkg.contains('=') || pkg.len() > 80 {
+        "<package>"
+    } else {
+        pkg
+    };
+    let anchor = format!("unpinned_pkg:{safe_name}");
+    let ord = next_anchor_ord(ord_by_file, &file.rel_path, &anchor);
+    let message = if is_floating_tag {
+        format!(
+            "MCP server '{safe_name}' runs floating package tag '{safe_pkg}' via {eff_bin}, allowing unreviewed supply-chain updates."
+        )
+    } else {
+        format!("MCP server '{safe_name}' runs unpinned package '{safe_pkg}' via {eff_bin}.")
+    };
+    findings.push(Finding {
+        rule_id: "R04a".to_string(),
+        fingerprint: make_fingerprint("R04a", file.layer, Some(&file.rel_path), &anchor, ord),
+        severity,
+        category: Category::Mcp,
+        layer: file.layer,
+        file: Some(file.rel_path.clone()),
+        range: Some(srv.range),
+        related_locations: Vec::new(),
+        matched_bytes: pkg.len() as u64,
+        est_save_bytes: 0,
+        savings_scope: SavingsScope::None,
+        message,
+        suggestion:
+            "Pin the MCP package to an exact immutable version (e.g. pkg@1.2.3 or pkg==1.2.3)."
+                .to_string(),
+        suppressed: false,
+        byte_span: None,
+    });
+}
+
+fn unwrap_runner_prefixes(tokens: Vec<String>) -> Vec<String> {
+    let mut current = tokens;
+    for _ in 0..shell_spec::MAX_WRAPPER_STEPS {
+        if current.is_empty() {
+            return current;
+        }
+        let mut start = 0usize;
+        while start < current.len() {
+            let t = current[start].trim_matches(['"', '\'']);
+            if t == "&" || t.eq_ignore_ascii_case("exec") {
+                start += 1;
+            } else {
+                break;
+            }
+        }
+        if start >= current.len() {
+            return Vec::new();
+        }
+        let (next, stripped) = shell_spec::unwrap_launch_wrappers(&current[start..]);
+        if !stripped {
+            return next.into_owned();
+        }
+        current = next.into_owned();
+    }
+    current
+}
+
+fn extract_wrapped_runner(bin: &str, args: &[String]) -> Option<(String, Vec<String>)> {
+    let mut cur_bin = bin.to_string();
+    let mut cur_args = args.to_vec();
+    for _ in 0..4 {
+        let flat: Vec<String> = if shell_spec::is_any_shell_bin(&cur_bin) {
+            let is_ps = shell_spec::is_powershell_bin(&cur_bin);
+            let is_cmd = shell_spec::is_cmd_bin(&cur_bin);
+            if is_cmd {
+                if let Some((idx, payload)) = cur_args.iter().enumerate().find_map(|(idx, a)| {
+                    shell_spec::extract_attached_cmd_payload(a).map(|p| (idx, p))
+                }) {
+                    let mut out: Vec<String> = shell_spec::split_quoted_tokens(payload);
+                    if idx + 1 < cur_args.len() {
+                        out.extend(cur_args[idx + 1..].iter().cloned());
+                    }
+                    unwrap_runner_prefixes(out)
+                } else {
+                    let idx = cur_args
+                        .iter()
+                        .position(|a| shell_spec::is_shell_cmd_flag(a, is_ps))?;
+                    let payload = cur_args.get(idx + 1)?;
+                    let mut out: Vec<String> = shell_spec::split_quoted_tokens(payload);
+                    if idx + 2 < cur_args.len() {
+                        out.extend(cur_args[idx + 2..].iter().cloned());
+                    }
+                    unwrap_runner_prefixes(out)
+                }
+            } else {
+                let idx = cur_args
+                    .iter()
+                    .position(|a| shell_spec::is_shell_cmd_flag(a, is_ps))?;
+                let payload = cur_args.get(idx + 1)?;
+                let mut out: Vec<String> = shell_spec::split_quoted_tokens(payload);
+                if idx + 2 < cur_args.len() {
+                    out.extend(cur_args[idx + 2..].iter().cloned());
+                }
+                unwrap_runner_prefixes(out)
+            }
+        } else {
+            let mut full = Vec::with_capacity(cur_args.len() + 1);
+            full.push(cur_bin.clone());
+            full.extend(cur_args.iter().cloned());
+            let (next, stripped) = shell_spec::unwrap_launch_wrappers(&full);
+            if !stripped {
+                return None;
+            }
+            unwrap_runner_prefixes(next.into_owned())
+        };
+        let first = flat.first()?.trim_matches(['"', '\'']);
+        let b = Path::new(first)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(first)
+            .to_ascii_lowercase();
+        if matches!(
+            b.as_str(),
+            "npx" | "npx.cmd" | "npx.exe" | "npx.ps1" | "uvx" | "uvx.cmd" | "uvx.exe" | "uvx.ps1"
+        ) {
+            return Some((b, flat[1..].to_vec()));
+        }
+        cur_bin = b;
+        cur_args = flat[1..].to_vec();
+    }
+    None
+}
+
+fn select_risky_package_arg(args: &[String], is_uvx: bool) -> Option<&str> {
+    let mut i = 0usize;
+    let mut primary_pkgs: Vec<&str> = Vec::new();
+    let mut extra_pkgs: Vec<&str> = Vec::new();
+    let mut positional: Option<&str> = None;
+    while i < args.len() {
+        let t = args[i].trim();
+        if t.is_empty() || t == "--" {
+            i += 1;
+            continue;
+        }
+        if is_uvx {
+            if t == "-p" || t == "--with-editable" {
+                i += 2;
+                continue;
+            }
+            if t.starts_with("-p=")
+                || t.starts_with("--with-editable=")
+                || (t.starts_with("-p") && t.len() > 2 && !t.starts_with("-package"))
+            {
+                i += 1;
+                continue;
+            }
+        }
+        if let Some(pkg) = t
+            .strip_prefix("--package=")
+            .or_else(|| t.strip_prefix("--from="))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            primary_pkgs.push(pkg);
+            i += 1;
+            continue;
+        }
+        if let Some(pkg) = t
+            .strip_prefix("--with=")
+            .or_else(|| t.strip_prefix("-w="))
+            .or_else(|| {
+                t.strip_prefix("-w")
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            extra_pkgs.push(pkg);
+            i += 1;
+            continue;
+        }
+        if let Some(pkg) = (!is_uvx)
+            .then(|| t.strip_prefix("-p="))
+            .flatten()
+            .or_else(|| {
+                (!is_uvx)
+                    .then(|| t.strip_prefix("-p"))
+                    .flatten()
+                    .filter(|s| {
+                        !s.is_empty() && !s.starts_with('-') && !is_known_npm_single_dash_p_flag(t)
+                    })
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            primary_pkgs.push(pkg);
+            i += 1;
+            continue;
+        }
+        if matches!(
+            t,
+            "--python"
+                | "--index-url"
+                | "--extra-index-url"
+                | "--registry"
+                | "--cache"
+                | "--prefix"
+                | "--userconfig"
+                | "--cache-dir"
+                | "--directory"
+                | "-C"
+                | "--with-requirements"
+                | "--project"
+                | "--constraints"
+                | "--find-links"
+                | "-prefix"
+        ) {
+            i += 2;
+            continue;
+        }
+        if is_known_npm_single_dash_p_flag(t) {
+            i += 1;
+            continue;
+        }
+        if matches!(t, "--package" | "--from") || (!is_uvx && t == "-p") {
+            if let Some(pkg) = args.get(i + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                primary_pkgs.push(pkg);
+            }
+            i += 2;
+            continue;
+        }
+        if matches!(t, "--with" | "-w") {
+            if let Some(pkg) = args.get(i + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                extra_pkgs.push(pkg);
+            }
+            i += 2;
+            continue;
+        }
+        if t == "-c" {
+            if let Some(cmd_str) = args.get(i + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                primary_pkgs.push(cmd_str);
+            }
+            i += 2;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        if positional.is_none() {
+            positional = Some(t);
+        }
+        i += 1;
+    }
+    if let Some(unpinned) = primary_pkgs
+        .iter()
+        .copied()
+        .find(|p| !is_local_or_pinned_package(p))
+    {
+        return Some(unpinned);
+    }
+    if let Some(unpinned) = extra_pkgs
+        .iter()
+        .copied()
+        .find(|p| !is_local_or_pinned_package(p))
+    {
+        return Some(unpinned);
+    }
+    if primary_pkgs.is_empty() {
+        if let Some(p) = positional {
+            if !is_local_or_pinned_package(p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn is_known_npm_single_dash_p_flag(flag: &str) -> bool {
+    matches!(
+        flag.to_ascii_lowercase().as_str(),
+        "-prefer-offline"
+            | "-prefer-online"
+            | "-production"
+            | "-parseable"
+            | "-prefix"
+            | "-progress"
+            | "-proxy"
+            | "-package"
+    )
+}
+
+fn is_floating_latest_tag(pkg: &str) -> bool {
+    let low = pkg.to_ascii_lowercase();
+    if low.ends_with("@latest")
+        || low.ends_with(":latest")
+        || low.ends_with("==latest")
+        || low.ends_with("@next")
+        || low.ends_with("@canary")
+        || low.ends_with("@beta")
+        || low.ends_with("@alpha")
+        || low.ends_with("@rc")
+        || low.ends_with("@dev")
+        || low.ends_with("@nightly")
+        || low.ends_with("#main")
+        || low.ends_with("#master")
+        || low.ends_with("#head")
+        || low.ends_with("#latest")
+        || low.ends_with("#next")
+        || low.ends_with("#canary")
+    {
+        return true;
+    }
+    if let Some((_, rhs)) = low.split_once("==") {
+        if !low.contains("://") && rhs.contains('*') {
+            return true;
+        }
+    }
+    if low.ends_with("@*") || low.ends_with("==*") {
+        return true;
+    }
+    let after_scope = low.strip_prefix('@').unwrap_or(&low);
+    if let Some((_, ver)) = after_scope.rsplit_once('@') {
+        if ver.starts_with('^')
+            || ver.starts_with('~')
+            || ver.starts_with(">=")
+            || ver.starts_with("<=")
+            || ver.starts_with('>')
+            || ver.starts_with('<')
+        {
+            return true;
+        }
+        let v = ver.strip_prefix('v').unwrap_or(ver);
+        if !v.is_empty()
+            && !v.contains('.')
+            && v.bytes().all(|b| b.is_ascii_digit())
+            && v.len() <= 4
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_local_or_pinned_package(pkg: &str) -> bool {
+    if pkg.starts_with("./")
+        || pkg.starts_with("../")
+        || pkg.starts_with('/')
+        || pkg.starts_with('\\')
+        || pkg.starts_with("file:")
+    {
+        return true;
+    }
+    if is_floating_latest_tag(pkg) {
+        return false;
+    }
+    if let Some((_, rest)) = pkg.split_once("@sha256:") {
+        return rest.len() == 64 && rest.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if !pkg.contains("://") {
+        if let Some((_, ver)) = pkg.split_once("==") {
+            let v = ver.split([';', ',', ' ']).next().unwrap_or(ver);
+            return !v.is_empty()
+                && !v.contains('*')
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_'));
+        }
+    }
+    if let Some((_, frag)) = pkg.rsplit_once('#') {
+        return (frag.len() == 40 || frag.len() == 64)
+            && frag.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let after_scope = pkg.strip_prefix('@').unwrap_or(pkg);
+    if let Some((_, ver)) = after_scope.rsplit_once('@') {
+        let v = ver.strip_prefix('v').unwrap_or(ver);
+        let is_commit_sha =
+            (v.len() == 40 || v.len() == 64) && v.bytes().all(|b| b.is_ascii_hexdigit());
+        if is_commit_sha {
+            return true;
+        }
+        // Reject hyphen ranges (e.g. 1.0.0-2.0.0) and floating prerelease tags (e.g. 1.0.0-latest)
+        if let Some((core, suffix)) = v.split_once('-') {
+            let suf_low = suffix.to_ascii_lowercase();
+            let suffix_is_version_range = suffix.contains('.')
+                || matches!(
+                    suf_low.as_str(),
+                    "latest" | "next" | "canary" | "beta" | "alpha" | "rc" | "dev" | "nightly"
+                );
+            if suffix_is_version_range {
+                return false;
+            }
+            let parts: Vec<&str> = core.split('.').collect();
+            return parts.len() >= 2
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        }
+        let parts: Vec<&str> = v.split('.').collect();
+        if parts.len() >= 2
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_shell_or_env_command(cmd: &str) -> bool {
@@ -410,6 +884,13 @@ fn collect_mcp_servers(
             }
         }
     }
+    if let Some(servers) = root.get("servers").and_then(JsonNode::as_object) {
+        for (name, node) in servers {
+            if let Some(srv) = parse_server_node(name, node, default_deferred) {
+                out.push(srv);
+            }
+        }
+    }
     if let Some(mcp_obj) = root.get("mcp").and_then(JsonNode::as_object) {
         if let Some(v2_servers) = mcp_obj.get("servers").and_then(JsonNode::as_object) {
             let codemode = mcp_obj
@@ -422,8 +903,9 @@ fn collect_mcp_servers(
                 }
             }
         } else {
+            // OpenCode V1 `mcp.<name>` does not inherit a clobbered V2 `codemode` scalar.
             for (name, node) in mcp_obj {
-                if let Some(srv) = parse_server_node(name, node, default_deferred) {
+                if let Some(srv) = parse_server_node(name, node, false) {
                     out.push(srv);
                 }
             }

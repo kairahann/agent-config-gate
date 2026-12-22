@@ -488,16 +488,19 @@ fn match_emoji_tag_sequence<'a>(
     iter: &std::iter::Peekable<std::str::CharIndices<'a>>,
 ) -> Option<std::iter::Peekable<std::str::CharIndices<'a>>> {
     let mut look = iter.clone();
-    let mut tags = 0usize;
+    let mut tags = String::new();
     while let Some((_, ch)) = look.next() {
         let cp = ch as u32;
         if (0xE0020..=0xE007E).contains(&cp) {
-            tags += 1;
-            if tags > 30 {
+            if tags.len() >= 6 {
                 return None;
             }
-        } else if cp == 0xE007F && tags >= 1 {
-            return Some(look);
+            tags.push(((cp - 0xE0000) as u8) as char);
+        } else if cp == 0xE007F {
+            if matches!(tags.as_str(), "gbeng" | "gbsct" | "gbwls") {
+                return Some(look);
+            }
+            return None;
         } else {
             return None;
         }

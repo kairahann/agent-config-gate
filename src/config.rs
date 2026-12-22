@@ -8,8 +8,9 @@ use crate::parse::ac::AhoCorasick;
 use crate::parse::json::{parse_json, JsonMode, JsonNode};
 
 const KNOWN_RULE_IDS: &[&str] = &[
-    "R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R08a", "R08b", "R09", "R09a", "R09b",
-    "R09c", "R09d", "R10", "R11", "R12", "R12a", "R12b", "R12c", "R13", "R13a", "R13b", "R14",
+    "R01", "R02", "R03", "R04", "R04a", "R05", "R06", "R07", "R08", "R08a", "R08b", "R09", "R09a",
+    "R09b", "R09c", "R09d", "R09e", "R09f", "R10", "R11", "R12", "R12a", "R12b", "R12c", "R13",
+    "R13a", "R13b", "R14",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +108,7 @@ pub fn load_config(
     }
 
     let in_tree = project_root.join("acg.config.json");
-    if in_tree.exists() || fs::symlink_metadata(&in_tree).is_ok() {
+    if fs::symlink_metadata(&in_tree).is_ok() {
         let raw = fs_safe::read_bounded_utf8_no_symlink(
             &in_tree,
             "config_read_failed",

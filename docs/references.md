@@ -65,29 +65,21 @@ The register covers only the named claims. In particular, the `R03` collision an
 11. **Boucher & Anderson**, *Trojan Source: Invisible Vulnerabilities*, `arXiv:2111.00169v2` (USENIX Security 2023) + **Unicode UTS #55** (Unicode Source Code Handling) & **Unicode UTS #51** (Unicode Emoji).
 12. **Greshake et al.**, *Indirect Prompt Injection*, `arXiv:2302.12173v2` (2023); **Liu et al.**, *Malicious Agent Skills*, `arXiv:2602.06547v1` (USENIX Security 2026); **Saha et al.**, *Under the Hood of SKILL.md*, `arXiv:2605.11418v1` (2026); **Wang et al.**, *MCPTox*, `arXiv:2508.14925v1` (2025); **Yang et al.**, *MCPSecBench*, `arXiv:2508.13220v1` (2025).
 13. **Aho & Corasick**, *Efficient String Matching: An Aid to Bibliographic Search*, CACM 18(6), 1975.
-14. **Brown, Cai & DasGupta**, *Interval Estimation for a Binomial Proportion*, Statistical Science 16(2), 2001 (Wilson score intervals).
-15. **Sadowski et al. (Google)**, *Lessons from Building Static Analysis Tools at Google*, CACM 61(4), 2018; **Petrović et al. (Google)**, *Practical Mutation Testing at Scale*, IEEE TSE 2021.
-16. **Conformance Suites (MIT-licensed, vendored)**: `nst/JSONTestSuite` (`318` parsing tests: `93` `y_` ok + `2` deliberate duplicate-key rejections = `95` `y_`, `188` `n_` rejected [`12` invalid UTF-8 + `176` parser], `35` `i_` [`10` numbers ok + `10` UTF-8 lone surrogates `LoneSurrogate` + `1` depth cap + `1` BOM + `13` invalid UTF-8]) and `yaml/yaml-test-suite` (`data-2022-01-17`, `402` tests: `27` exact matches, `281` `UnsupportedSubset`, `0` valid `Malformed`, `94` error cases rejected).
+14. **Sadowski et al. (Google)**, *Lessons from Building Static Analysis Tools at Google*, CACM 61(4), 2018; **Petrović et al. (Google)**, *Practical Mutation Testing at Scale*, IEEE TSE 2021.
+15. **Conformance Suites (MIT-licensed, vendored)**: `nst/JSONTestSuite` (`318` parsing tests: `93` `y_` ok + `2` deliberate duplicate-key rejections = `95` `y_`, `188` `n_` rejected [`12` invalid UTF-8 + `176` parser], `35` `i_` [`10` numbers ok + `10` UTF-8 lone surrogates `LoneSurrogate` + `1` depth cap + `1` BOM + `13` invalid UTF-8]) and `yaml/yaml-test-suite` (`data-2022-01-17`, `402` tests: `27` exact matches, `281` `UnsupportedSubset`, `0` valid `Malformed`, `94` error cases rejected).
 
 ---
 
-## 3. Empirical Calibration & Regression Evaluation Record (`v1.0.0`)
+## 3. Field Audit & Frozen Regression Suite
 
-### 3.1 SHA256-Locked Regression Corpus (`tests/corpus/test/`, exact `308/308` files)
-- **Protocol deviation**: This set changed during development. On 2026-12-13, `tests/corpus/test/labeled/lbl_008_cl_r12b_desc/manifest.json` was updated to accept co-occurring `R06 + R12b`. On 2026-12-14, three `R09a` fixtures gained `[[ACG_SPLIT]]` markers that `tests/common/mod.rs` removes in temporary copies. The manifest was regenerated after those changes.
-- `FREEZE-SHA256.json` checks the file set and contents of all 308 files. Separate regression tests check expected results on 60 clean and 15 labeled synthetic repositories. These figures do not estimate field accuracy.
-- **Clean synthetic repositories (`N = 60`, 20 Antigravity + 20 Claude Code + 20 OpenCode)**:
-  - Primary repository-level gate: **`0 / 60`** FP (`FPR = 0.0000`, exact one-sided Clopper-Pearson 95% upper bound = **`0.048703 <= 0.05`**).
-  - Non-independent unit indicator (`file x 14 rules`): `0 / 2,912` (`FPR = 0.000000`, Clopper-Pearson 95% upper bound = `0.001028`, shown only as a secondary non-independent indicator because rules within a file share inputs).
-- **Labeled regression cases (`15 / 15` manifests pass)**:
-  - The 15 cases contain 15 expected finding groups: 13 have one each, `lbl_008_cl_r12b_desc` expects both `R06` and `R12b`, and `lbl_012_oc_remote_skip` expects a skip without findings.
-  - Each `expectedFindings` entry counts as one TP if at least `minCount` active findings match the rule, severity and expected file; otherwise it counts as one FN. Each unexpected active finding counts as one FP.
-  - The harness checks file existence and a valid 1-based range, not exact line and column coordinates. For the collision in `lbl_013_oc_r03_same_layer`, either of the two conflicting files is accepted.
-  - Recall: **`1.0000`** (`15 TP`, `0 FN`); precision: **`1.0000`** (`15 TP`, `0 FP`). Both Wilson 95% intervals are `[0.7961, 1.0000]` for these counts.
+### 3.1 Frozen Regression Fixture Suite (`tests/corpus/test/`, exact `308/308` files)
+- `FREEZE-SHA256.json` locks the exact file set and contents of all 308 synthetic fixture files (60 clean single-service templates + 15 labeled rule cases).
+- These fixtures exist strictly for deterministic CI regression testing (ensuring changes do not accidentally break baseline behavior). They are NOT used to estimate field accuracy, and no synthetic confidence intervals are reported here.
+- **Historical protocol note**: On 2026-12-13, `lbl_008_cl_r12b_desc/manifest.json` was updated to accept co-occurring `R06 + R12b`. On 2026-12-14, three `R09a` fixtures gained `[[ACG_SPLIT]]` markers stripped in temp copies by `tests/common/mod.rs`. The manifest was regenerated after those edits.
 
-### 3.2 Empirical `R01` `modeledPrefixBytes` Distribution (`N = 60` Clean Repos)
-- `min`: `437 B` | `p50`: `458 B` | `p75`: `469 B` | `p90`: `482 B` | `p95`: `522 B` | `max`: `554 B`.
-- These synthetic fixtures model lean single-service repositories. The `7,500 B` threshold is a policy default, not a calibrated field limit. `R01` defaults to `warn`, so that finding alone passes `check --fail-on error`. Setting `rules.severityOverrides.R01` to `error` changes the finding's severity. `--fail-on warn` instead blocks on all warnings without relabeling them.
+### 3.2 Real-World 100-Repository Field Audit
+- Real-world latency, `modeledPrefixBytes` distribution, finding counts, skip rates, and `v1.0.1` -> `v1.1.0` (`auto` and `detected` SARIF) before/after comparisons on 100 pinned public open-source repositories are recorded in [docs/field-audit.md](field-audit.md).
+- Anonymized real-world false-positive regression fixtures discovered during that audit live separately under `tests/corpus/field_regressions/` and are exercised by `tests/field_regression_tests.rs`.
 
 ### 3.3 Offline Model-vs-Runtime Accuracy Note
 - `acg` computes `modeledPrefixBytes` from LF-normalized static files per adapter profile. `rawFileBytes` counts original bytes. Live token counts can include runtime wrappers and use model-specific tokenization instead of `bytes / 4`.

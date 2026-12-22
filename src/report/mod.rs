@@ -142,7 +142,7 @@ fn detect_windows_modern_tty() -> bool {
     true
 }
 
-/// Global redaction filter (P0-3): sanitizes every URL (userinfo/query/fragment stripped)
+/// Global redaction filter: sanitizes every URL (userinfo/query/fragment stripped)
 /// AND redacts all recognized secret token patterns in a single pass.
 pub fn redact_string(input: &str) -> String {
     let urls_clean = sanitize_urls_in_text(input);

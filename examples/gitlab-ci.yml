@@ -1,0 +1,22 @@
+# Example GitLab CI job for Agent Config Gate (acg).
+# Requires a pre-installed verified `acg` binary in the runner image or artifact cache.
+agent_config_gate:
+  stage: test
+  script:
+    - |
+      out_dir="$(mktemp -d)"
+      trap 'rm -rf "${out_dir}"' EXIT
+      rc=0
+      acg check --project . --scope project --runtime detected --fail-on error --scan-examples --no-path-probe --format sarif --out-sarif "${out_dir}/acg.sarif" --out-markdown "${out_dir}/acg-report.md" || rc=$?
+      mv -f "${out_dir}/acg.sarif" acg.sarif || true
+      mv -f "${out_dir}/acg-report.md" acg-report.md || true
+      exit "${rc}"
+  artifacts:
+    when: always
+    paths:
+      - acg.sarif
+      - acg-report.md
+    expire_in: 14 days
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

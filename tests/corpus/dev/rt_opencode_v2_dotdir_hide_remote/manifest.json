@@ -8,13 +8,18 @@
     "cliFlags":  [
                      "--no-path-probe"
                  ],
-    "expectedCheckExit":  0,
+    "expectedCheckExit":  1,
     "expectedCompleteness":  "incomplete",
     "expectedFindings":  [
                              {
                                  "minCount":  1,
                                  "severity":  "info",
                                  "ruleId":  "R03"
+                             },
+                             {
+                                 "minCount":  1,
+                                 "severity":  "error",
+                                 "ruleId":  "R09b"
                              }
                          ],
     "forbiddenFindings":  [

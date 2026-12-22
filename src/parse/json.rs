@@ -37,7 +37,7 @@ pub struct JsonError {
     pub kind: JsonErrorKind,
     pub line: usize,
     pub col: usize,
-    /// Strictly static message; NEVER includes raw user/repo lexemes (P0-3).
+    /// Strictly static message; NEVER includes raw user/repo lexemes.
     pub message: &'static str,
 }
 

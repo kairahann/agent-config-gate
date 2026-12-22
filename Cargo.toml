@@ -1,8 +1,8 @@
 [package]
 name = "agent-config-gate"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
-description = "Offline, read-only pre-merge CI gate for Antigravity, Claude Code, and OpenCode agent configurations"
+description = "Offline gate that catches secrets, unsafe hooks, and bad AI agent configs."
 license = "Apache-2.0"
 repository = "https://github.com/kairahann/agent-config-gate"
 homepage = "https://github.com/kairahann/agent-config-gate"
@@ -14,6 +14,7 @@ exclude = [
     ".github/",
     "action.yml",
     "docs/assets/",
+    "fuzz/",
     "packaging/",
     "tests/",
 ]

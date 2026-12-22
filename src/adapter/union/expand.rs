@@ -78,8 +78,9 @@ pub(super) fn expand_cross_runtime_union_references(
             .to_ascii_lowercase();
 
         let is_json = is_json_union_file(&f, &low_rel);
+        let is_md_or_txt = !is_json && (low_rel.ends_with(".md") || low_rel.ends_with(".txt"));
 
-        if !is_json {
+        if is_md_or_txt {
             // 1. Antigravity @[label](path) includes (any non-JSON union file not yet AG-expanded)
             if f.content.contains("@[")
                 && ctx
@@ -571,11 +572,7 @@ pub(super) fn validate_all_union_json_files(ir: &mut ContextIr) {
         if !is_json_union_file(file, &low_rel) {
             continue;
         }
-        let mode = if low_rel.ends_with(".jsonc") || low_rel.ends_with("opencode.json") {
-            JsonMode::Jsonc
-        } else {
-            JsonMode::Strict
-        };
+        let mode = crate::adapter::json_mode_for_path(&file.rel_path);
         match parse_json_config_with_empty_object(&file.content, mode, file.layer == Layer::User) {
             Err(err) => {
                 let code = err.kind.to_skip_code();

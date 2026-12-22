@@ -139,7 +139,7 @@ impl LineCols {
     }
 }
 
-/// Strips `userinfo@`, `?query`, and `#fragment` from any `<scheme>://` or `//user@host` URL immediately (P0-3).
+/// Strips `userinfo@`, `?query`, and `#fragment` from any `<scheme>://` or `//user@host` URL immediately.
 pub fn sanitize_url(raw: &str) -> String {
     let trimmed = raw.trim_end_matches(['.', ',', ';', ')', ']', '>', '"', '\'']);
     let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
@@ -189,7 +189,7 @@ pub fn scan_markdown(text: &str, fm_end_line: usize) -> MarkdownScan {
         });
         byte_cursor = (line_end + 1).min(text.len());
 
-        // P0-7: Skip YAML frontmatter lines BEFORE fence/comment/acg-ignore state.
+        // Skip YAML frontmatter lines BEFORE fence/comment/acg-ignore state.
         if fm_end_line > 0 && line_no <= fm_end_line {
             continue;
         }

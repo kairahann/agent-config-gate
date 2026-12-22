@@ -481,8 +481,8 @@ fn p1_1_pretty_unevaluated_profile_notice_and_cursor_mcp_detection() {
     assert!(
         unmeasured
             .iter()
-            .any(|v| v.as_str() == Some("unsupported_runtime_detected:cursor")),
-        ".cursor/mcp.json must emit unsupported_runtime_detected:cursor: {}",
+            .any(|v| v.as_str() == Some("unevaluated_profile:cursor")),
+        ".cursor/mcp.json must emit unevaluated_profile:cursor: {}",
         exec_cursor.stdout
     );
 

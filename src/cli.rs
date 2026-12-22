@@ -2,10 +2,13 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use crate::adapter::{default_user_config_files, default_user_config_root, AdapterRequest};
+use crate::adapter::{
+    default_user_config_files, default_user_config_root, detect_all_runtimes, AdapterRequest,
+};
 use crate::config::load_config;
 use crate::engine::{
-    run_engine_with_protected_paths, CommandMode, EngineOptions, FailOn, SkipPolicy, TOOL_VERSION,
+    build_shared_project_security, run_engine_with_policy, CommandMode, EngineOptions, FailOn,
+    SkipPolicy, TOOL_VERSION,
 };
 use crate::fs_safe;
 use crate::model::{AppError, Runtime, RuntimeSelect, Scope};
@@ -14,7 +17,7 @@ use crate::report::{
     markdown::render_markdown,
     pretty::render_pretty_for_cli,
     redact_string,
-    sarif::render_sarif,
+    sarif::{render_sarif, render_sarif_multi},
     should_show_logo, should_use_color, ColorChoice, OutputFormat,
 };
 
@@ -23,6 +26,8 @@ const KNOWN_RUNTIME_PROFILES: &[&str] = &[
     "antigravity-2026.12-eager",
     "claude-2026.12",
     "opencode-2026.12",
+    "cursor-2026.12",
+    "copilot-2026.12",
 ];
 
 #[derive(Debug, Clone)]
@@ -64,6 +69,9 @@ struct CliInvocation {
     cli: ParsedCli,
     out_sarif: Option<PathBuf>,
     out_markdown: Option<PathBuf>,
+    runtime_detected_all: bool,
+    fail_on_new: bool,
+    max_prefix_delta_bytes: Option<u64>,
 }
 
 pub fn run_with_args(args: &[OsString]) -> CliExecution {
@@ -94,12 +102,18 @@ pub fn run_with_args(args: &[OsString]) -> CliExecution {
                 stderr: String::new(),
             };
         }
+        if first == "rules" {
+            return run_rules_cmd(&args[1..]);
+        }
+        if first == "explain" {
+            return run_explain_cmd(&args[1..]);
+        }
     }
     let wants_json_err = args_want_json(args);
     match execute_inner(args) {
         Ok(exec) => exec,
         Err(err) => {
-            // P0-3: Global redaction boundary covers ALL error outputs (JSON and stderr).
+            // Global redaction boundary covers ALL error outputs (JSON and stderr).
             let safe_err = AppError::new(err.code, redact_string(&err.message));
             if wants_json_err {
                 CliExecution {
@@ -131,30 +145,109 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
         loaded_cfg.config.budgets.max_skill_fm_bytes = max_fm;
     }
 
-    let engine_opts = EngineOptions {
-        mode: cli.mode,
-        adapter: AdapterRequest {
-            runtime_select: cli.runtime_select,
-            runtime_profile_override: cli.runtime_profile.clone(),
-            project_root: cli.project.clone(),
-            user_root_override: cli.root.clone(),
-            ancestor_stop_root: None,
-            scope: cli.scope,
-            no_mcp: cli.no_mcp,
-        },
-        fail_on: cli.fail_on,
-        skip_policy: cli.skip_policy,
-        allow_empty: cli.allow_empty,
-        scan_examples: cli.scan_examples,
-        no_path_probe: cli.no_path_probe,
-        strict_path: cli.strict_path,
-        turns_per_day: cli.turns_per_day,
-        window_tokens: cli.window_tokens,
-        compare_path: cli.compare.clone(),
+    if inv.fail_on_new && cli.compare.is_none() {
+        return Err(AppError::new(
+            "invalid_flag_combination",
+            "Flag '--fail-on-new' requires '--compare <BASELINE>'.",
+        ));
+    }
+    if inv.max_prefix_delta_bytes.is_some() && cli.compare.is_none() {
+        return Err(AppError::new(
+            "invalid_flag_combination",
+            "Flag '--max-prefix-delta-bytes' requires '--compare <BASELINE>'.",
+        ));
+    }
+    if inv.runtime_detected_all && cli.runtime_profile.is_some() {
+        return Err(AppError::new(
+            "invalid_flag_combination",
+            "Flag '--runtime-profile' cannot be combined with '--runtime detected'.",
+        ));
+    }
+
+    let targets: Vec<RuntimeSelect> = if inv.runtime_detected_all {
+        detect_all_runtimes(&cli.project)
+            .into_iter()
+            .map(RuntimeSelect::Explicit)
+            .collect()
+    } else {
+        vec![cli.runtime_select]
     };
 
-    let (outcome, scanned_paths) =
-        run_engine_with_protected_paths(&engine_opts, &loaded_cfg.config, &loaded_cfg.warnings)?;
+    let shared_security =
+        if inv.runtime_detected_all && cli.scope == Scope::Project && targets.len() > 1 {
+            let shared_adapter = AdapterRequest {
+                runtime_select: RuntimeSelect::Auto,
+                runtime_profile_override: None,
+                project_root: cli.project.clone(),
+                user_root_override: cli.root.clone(),
+                ancestor_stop_root: None,
+                scope: cli.scope,
+                no_mcp: cli.no_mcp,
+            };
+            let shared_rule_opts = crate::rules::RuleRunOptions {
+                scan_examples: cli.scan_examples,
+                no_path_probe: cli.no_path_probe,
+                strict_path: cli.strict_path,
+                no_mcp: cli.no_mcp,
+            };
+            Some(build_shared_project_security(
+                &shared_adapter,
+                &loaded_cfg.config,
+                &shared_rule_opts,
+            ))
+        } else {
+            None
+        };
+
+    let mut outcomes = Vec::with_capacity(targets.len());
+    let mut scanned_paths: Vec<PathBuf> = Vec::new();
+    let mut combined_exit = 0i32;
+
+    for rt_sel in targets {
+        let engine_opts = EngineOptions {
+            mode: cli.mode,
+            adapter: AdapterRequest {
+                runtime_select: rt_sel,
+                runtime_profile_override: if inv.runtime_detected_all {
+                    None
+                } else {
+                    cli.runtime_profile.clone()
+                },
+                project_root: cli.project.clone(),
+                user_root_override: cli.root.clone(),
+                ancestor_stop_root: None,
+                scope: cli.scope,
+                no_mcp: cli.no_mcp,
+            },
+            fail_on: cli.fail_on,
+            skip_policy: cli.skip_policy,
+            allow_empty: cli.allow_empty,
+            scan_examples: cli.scan_examples,
+            no_path_probe: cli.no_path_probe,
+            strict_path: cli.strict_path,
+            turns_per_day: cli.turns_per_day,
+            window_tokens: cli.window_tokens,
+            compare_path: cli.compare.clone(),
+        };
+        let (outcome, paths) = run_engine_with_policy(
+            &engine_opts,
+            &loaded_cfg.config,
+            &loaded_cfg.warnings,
+            inv.fail_on_new,
+            inv.max_prefix_delta_bytes,
+            shared_security.as_ref(),
+        )?;
+        if outcome.exit_code > combined_exit {
+            combined_exit = outcome.exit_code;
+        }
+        scanned_paths.extend(paths);
+        outcomes.push(outcome);
+    }
+
+    let reports: Vec<crate::model::ScanReport> =
+        outcomes.iter().map(|o| o.report.clone()).collect();
+    let multi_mode = inv.runtime_detected_all && reports.len() > 1;
+    let outcome = &outcomes[0];
 
     let mut requested_outputs: Vec<(OutputFormat, &PathBuf)> = Vec::new();
     if let Some(ref save_path) = cli.save {
@@ -188,19 +281,72 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
         (protected, validated)
     };
 
-    let stdout = match cli.format {
-        OutputFormat::Json => render_json_v1(&outcome.report),
-        OutputFormat::Pretty => render_pretty_for_cli(
-            &outcome.report,
-            should_use_color(cli.color),
-            loaded_cfg.config.budgets.max_active_bytes,
-            outcome.exit_code,
-            cli.mode == CommandMode::Check,
-            should_show_logo(cli.compact),
-        ),
-        OutputFormat::Sarif => render_sarif(&outcome.report),
-        OutputFormat::Markdown => render_markdown(&outcome.report),
+    let render_for_fmt = |fmt: OutputFormat| -> String {
+        match fmt {
+            OutputFormat::Json => {
+                if multi_mode {
+                    let mut buf = String::from("{\n  \"schemaVersion\": \"1.0\",\n  \"mode\": \"detected\",\n  \"runs\": [\n");
+                    for (idx, r) in reports.iter().enumerate() {
+                        buf.push_str(&render_json_v1(r));
+                        if idx + 1 < reports.len() {
+                            buf.push_str(",\n");
+                        }
+                    }
+                    buf.push_str("  ]\n}\n");
+                    buf
+                } else {
+                    render_json_v1(&outcome.report)
+                }
+            }
+            OutputFormat::Pretty => {
+                if multi_mode {
+                    outcomes
+                        .iter()
+                        .map(|o| {
+                            render_pretty_for_cli(
+                                &o.report,
+                                should_use_color(cli.color),
+                                loaded_cfg.config.budgets.max_active_bytes,
+                                o.exit_code,
+                                cli.mode == CommandMode::Check,
+                                should_show_logo(cli.compact),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    render_pretty_for_cli(
+                        &outcome.report,
+                        should_use_color(cli.color),
+                        loaded_cfg.config.budgets.max_active_bytes,
+                        outcome.exit_code,
+                        cli.mode == CommandMode::Check,
+                        should_show_logo(cli.compact),
+                    )
+                }
+            }
+            OutputFormat::Sarif => {
+                if inv.runtime_detected_all {
+                    render_sarif_multi(&reports)
+                } else {
+                    render_sarif(&outcome.report)
+                }
+            }
+            OutputFormat::Markdown => {
+                if multi_mode {
+                    reports
+                        .iter()
+                        .map(render_markdown)
+                        .collect::<Vec<_>>()
+                        .join("\n---\n\n")
+                } else {
+                    render_markdown(&outcome.report)
+                }
+            }
+        }
     };
+
+    let stdout = render_for_fmt(cli.format);
     check_output_size(&stdout)?;
 
     let mut payloads: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(validated_outputs.len());
@@ -208,12 +354,7 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
         if fmt == cli.format {
             payloads.push((target, None));
         } else {
-            let rendered = match fmt {
-                OutputFormat::Json => render_json_v1(&outcome.report),
-                OutputFormat::Sarif => render_sarif(&outcome.report),
-                OutputFormat::Markdown => render_markdown(&outcome.report),
-                OutputFormat::Pretty => unreachable!(),
-            };
+            let rendered = render_for_fmt(fmt);
             check_output_size(&rendered)?;
             payloads.push((target, Some(rendered)));
         }
@@ -225,7 +366,7 @@ fn execute_inner(args: &[OsString]) -> Result<CliExecution, AppError> {
     }
 
     Ok(CliExecution {
-        exit_code: outcome.exit_code,
+        exit_code: combined_exit,
         stdout,
         stderr: String::new(),
     })
@@ -253,7 +394,13 @@ fn build_protected_save_paths(cli: &ParsedCli, scanned_paths: &[PathBuf]) -> Vec
     if let Some(ref cfg_path) = cli.config {
         push_unique(&mut protected, &mut seen, cfg_path.clone());
     }
-    for rt in [Runtime::Antigravity, Runtime::Claude, Runtime::OpenCode] {
+    for rt in [
+        Runtime::Antigravity,
+        Runtime::Claude,
+        Runtime::OpenCode,
+        Runtime::Cursor,
+        Runtime::Copilot,
+    ] {
         if let Some(def_root) = default_user_config_root(rt) {
             dir_roots.push(def_root.clone());
             push_unique(&mut protected, &mut seen, def_root);
@@ -280,6 +427,7 @@ fn build_protected_save_paths(cli: &ParsedCli, scanned_paths: &[PathBuf]) -> Vec
                         "_agent",
                         ".claude",
                         ".opencode",
+                        ".cursor",
                     ] {
                         let dp = anc.join(dot);
                         dir_roots.push(dp.clone());
@@ -293,6 +441,7 @@ fn build_protected_save_paths(cli: &ParsedCli, scanned_paths: &[PathBuf]) -> Vec
                         ".mcp.json",
                         "opencode.json",
                         "opencode.jsonc",
+                        ".cursorrules",
                     ] {
                         push_unique(&mut protected, &mut seen, anc.join(fname));
                     }
@@ -402,6 +551,9 @@ fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
 
     let mut out_sarif: Option<PathBuf> = None;
     let mut out_markdown: Option<PathBuf> = None;
+    let mut runtime_detected_all = false;
+    let mut fail_on_new = false;
+    let mut max_prefix_delta_bytes: Option<u64> = None;
     let mut seen_flags: BTreeSet<String> = BTreeSet::new();
     let mut i = 1usize;
 
@@ -455,18 +607,42 @@ fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
         match flag.as_str() {
             "--runtime" => {
                 let v = take_val(&mut i, inline_val, "--runtime")?;
-                cli.runtime_select = match v.to_string_lossy().as_ref() {
-                    "auto" => RuntimeSelect::Auto,
-                    "antigravity" => RuntimeSelect::Explicit(Runtime::Antigravity),
-                    "claude" => RuntimeSelect::Explicit(Runtime::Claude),
-                    "opencode" => RuntimeSelect::Explicit(Runtime::OpenCode),
+                match v.to_string_lossy().as_ref() {
+                    "auto" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Auto;
+                    }
+                    "detected" => {
+                        runtime_detected_all = true;
+                        cli.runtime_select = RuntimeSelect::Auto;
+                    }
+                    "antigravity" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Explicit(Runtime::Antigravity);
+                    }
+                    "claude" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Explicit(Runtime::Claude);
+                    }
+                    "opencode" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Explicit(Runtime::OpenCode);
+                    }
+                    "cursor" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Explicit(Runtime::Cursor);
+                    }
+                    "copilot" => {
+                        runtime_detected_all = false;
+                        cli.runtime_select = RuntimeSelect::Explicit(Runtime::Copilot);
+                    }
                     _ => {
                         return Err(AppError::new(
                             "invalid_flag_value",
-                            "Invalid --runtime; expected auto, antigravity, claude, or opencode.",
+                            "Invalid --runtime; expected auto, detected, antigravity, claude, opencode, cursor, or copilot.",
                         ));
                     }
-                };
+                }
             }
             "--runtime-profile" => {
                 let v = take_val(&mut i, inline_val, "--runtime-profile")?;
@@ -474,7 +650,7 @@ fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
                 if !KNOWN_RUNTIME_PROFILES.contains(&prof.as_str()) {
                     return Err(AppError::new(
                         "invalid_flag_value",
-                        "Invalid --runtime-profile; expected antigravity-2026.12, antigravity-2026.12-eager, claude-2026.12, or opencode-2026.12.",
+                        "Invalid --runtime-profile; expected antigravity-2026.12, antigravity-2026.12-eager, claude-2026.12, opencode-2026.12, cursor-2026.12, or copilot-2026.12.",
                     ));
                 }
                 cli.runtime_profile = Some(prof);
@@ -637,6 +813,14 @@ fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
                 reject_inline_bool(inline_val, "--allow-empty")?;
                 cli.allow_empty = true;
             }
+            "--fail-on-new" if mode == CommandMode::Check => {
+                reject_inline_bool(inline_val, "--fail-on-new")?;
+                fail_on_new = true;
+            }
+            "--max-prefix-delta-bytes" if mode == CommandMode::Check => {
+                let v = take_val(&mut i, inline_val, "--max-prefix-delta-bytes")?;
+                max_prefix_delta_bytes = Some(parse_u64(&v, "--max-prefix-delta-bytes")?);
+            }
             _ => {
                 return Err(AppError::new(
                     "unknown_flag",
@@ -651,6 +835,9 @@ fn parse_invocation(args: &[OsString]) -> Result<CliInvocation, AppError> {
         cli,
         out_sarif,
         out_markdown,
+        runtime_detected_all,
+        fail_on_new,
+        max_prefix_delta_bytes,
     })
 }
 
@@ -702,12 +889,14 @@ fn usage_text() -> &'static str {
 Usage:\n\
   acg scan  [OPTIONS]\n\
   acg check [OPTIONS]\n\
+  acg rules [--format json]\n\
+  acg explain <RULE-ID> [--format json]\n\
   acg --help | -h\n\
   acg --version | -V\n\
 \n\
 Options:\n\
-  --runtime <auto|antigravity|claude|opencode>  (default: auto)\n\
-  --runtime-profile <antigravity-2026.12|antigravity-2026.12-eager|claude-2026.12|opencode-2026.12>\n\
+  --runtime <auto|detected|antigravity|claude|opencode|cursor|copilot>  (default: auto)\n\
+  --runtime-profile <antigravity-2026.12|antigravity-2026.12-eager|claude-2026.12|opencode-2026.12|cursor-2026.12|copilot-2026.12>\n\
   --project <PATH>             Project directory (default: cwd)\n\
   --root <PATH>                Hermetic user config root override\n\
   --scope <effective|user|project>  (default: effective for scan, project for check)\n\
@@ -728,6 +917,8 @@ Options:\n\
   --turns-per-day <N>          Turns/day multiplier for compare delta (default: 80)\n\
   --window-tokens <N>          Context window size for scenario % (default: 200000)\n\
   --fail-on <error|warn>       Check exit threshold (check only, default: error)\n\
+  --fail-on-new                Fail only on new or severity-escalated findings vs --compare\n\
+  --max-prefix-delta-bytes <N> Fail if prefix grows more than N bytes vs --compare\n\
   --skip-policy <ignore|warn|fail>  Non-security skip exit policy (check only, default: warn)\n\
   --allow-empty                Allow 100% skipped inputs in check (check only)
 
@@ -756,4 +947,213 @@ fn parse_positive_u64(v: &OsString, flag: &str) -> Result<u64, AppError> {
         ));
     }
     Ok(n)
+}
+
+fn run_rules_cmd(args: &[OsString]) -> CliExecution {
+    let mut format_json = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        let s = args[i].to_string_lossy();
+        match s.as_ref() {
+            "--help" | "-h" => {
+                return CliExecution {
+                    exit_code: 0,
+                    stdout: "Usage: acg rules [--format json|text]\n".to_string(),
+                    stderr: String::new(),
+                };
+            }
+            "--format=json" => format_json = true,
+            "--format=text" | "--format=pretty" => format_json = false,
+            "--format" => {
+                i += 1;
+                match args.get(i).map(|v| v.to_string_lossy()) {
+                    Some(v) if v == "json" => format_json = true,
+                    Some(v) if v == "text" || v == "pretty" => format_json = false,
+                    _ => {
+                        return cli_err_exec(
+                            "invalid_flag_value",
+                            "Invalid --format; expected text or json.",
+                            false,
+                        );
+                    }
+                }
+            }
+            _ => {
+                return cli_err_exec(
+                    "unknown_flag",
+                    "Unknown flag for 'acg rules' (expected '--format json').",
+                    format_json,
+                );
+            }
+        }
+        i += 1;
+    }
+
+    if format_json {
+        let mut out = String::from("[\n");
+        for (idx, d) in crate::rules::catalog::RULE_CATALOG.iter().enumerate() {
+            out.push_str(&format_rule_json(d));
+            if idx + 1 < crate::rules::catalog::RULE_CATALOG.len() {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        out.push_str("]\n");
+        CliExecution {
+            exit_code: 0,
+            stdout: out,
+            stderr: String::new(),
+        }
+    } else {
+        let mut out = String::new();
+        for d in crate::rules::catalog::RULE_CATALOG {
+            let lock = if d.tamper_locked { " [locked]" } else { "" };
+            out.push_str(&format!(
+                "{:<5} {:<8} {:<12}{} {}\n",
+                d.id, d.default_level, d.category, lock, d.short_desc
+            ));
+        }
+        CliExecution {
+            exit_code: 0,
+            stdout: out,
+            stderr: String::new(),
+        }
+    }
+}
+
+fn run_explain_cmd(args: &[OsString]) -> CliExecution {
+    let mut format_json = false;
+    let mut rule_id: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let s = args[i].to_string_lossy();
+        match s.as_ref() {
+            "--help" | "-h" => {
+                return CliExecution {
+                    exit_code: 0,
+                    stdout: "Usage: acg explain <RULE-ID> [--format json|text]\n".to_string(),
+                    stderr: String::new(),
+                };
+            }
+            "--format=json" => format_json = true,
+            "--format=text" | "--format=pretty" => format_json = false,
+            "--format" => {
+                i += 1;
+                match args.get(i).map(|v| v.to_string_lossy()) {
+                    Some(v) if v == "json" => format_json = true,
+                    Some(v) if v == "text" || v == "pretty" => format_json = false,
+                    _ => {
+                        return cli_err_exec(
+                            "invalid_flag_value",
+                            "Invalid --format; expected text or json.",
+                            false,
+                        );
+                    }
+                }
+            }
+            flag if flag.starts_with("--") => {
+                return cli_err_exec(
+                    "unknown_flag",
+                    "Unknown flag for 'acg explain'.",
+                    format_json,
+                );
+            }
+            pos => {
+                if rule_id.is_some() {
+                    return cli_err_exec(
+                        "unexpected_positional",
+                        "Expected exactly one rule ID for 'acg explain <RULE-ID>'.",
+                        format_json,
+                    );
+                }
+                rule_id = Some(pos.to_owned());
+            }
+        }
+        i += 1;
+    }
+
+    let Some(id) = rule_id else {
+        return cli_err_exec(
+            "missing_rule_id",
+            "Missing rule ID. Usage: acg explain <RULE-ID> (run 'acg rules' to list IDs).",
+            format_json,
+        );
+    };
+    let Some(desc) = crate::rules::catalog::find_rule(&id) else {
+        return cli_err_exec(
+            "unknown_rule_id",
+            "Unknown rule ID. Run 'acg rules' to list supported rule IDs.",
+            format_json,
+        );
+    };
+
+    let stdout = if format_json {
+        format!("{}\n", format_rule_json(desc))
+    } else {
+        format!(
+            "Rule:          {} ({})\nCategory:      {}\nDefault level: {}\nTamper-locked: {}\nSummary:       {}\nRationale:     {}\nRemediation:   {}\n",
+            desc.id,
+            desc.name,
+            desc.category,
+            desc.default_level,
+            desc.tamper_locked,
+            desc.short_desc,
+            desc.rationale,
+            desc.remediation
+        )
+    };
+    CliExecution {
+        exit_code: 0,
+        stdout,
+        stderr: String::new(),
+    }
+}
+
+fn cli_err_exec(code: &'static str, message: &str, wants_json: bool) -> CliExecution {
+    let safe = AppError::new(code, redact_string(message));
+    if wants_json {
+        CliExecution {
+            exit_code: 2,
+            stdout: render_error_json(&safe),
+            stderr: String::new(),
+        }
+    } else {
+        CliExecution {
+            exit_code: 2,
+            stdout: String::new(),
+            stderr: format!("ERROR [{}]: {}\n", safe.code, safe.message),
+        }
+    }
+}
+
+fn format_rule_json(d: &crate::rules::catalog::RuleDescriptor<'_>) -> String {
+    let tags = d
+        .tags
+        .iter()
+        .map(|t| esc_json(t))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sev = d
+        .security_severity
+        .map(esc_json)
+        .unwrap_or_else(|| "null".to_string());
+    format!(
+        "  {{\"id\":{},\"name\":{},\"category\":{},\"defaultLevel\":{},\"tamperLocked\":{},\"securitySeverity\":{},\"tags\":[{}],\"shortDesc\":{},\"rationale\":{},\"remediation\":{}}}",
+        esc_json(d.id),
+        esc_json(d.name),
+        esc_json(d.category),
+        esc_json(d.default_level),
+        d.tamper_locked,
+        sev,
+        tags,
+        esc_json(d.short_desc),
+        esc_json(d.rationale),
+        esc_json(d.remediation)
+    )
+}
+
+fn esc_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    crate::parse::json::escape_json_str(s, &mut out);
+    out
 }

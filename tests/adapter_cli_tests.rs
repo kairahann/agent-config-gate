@@ -42,7 +42,7 @@ fn run_check(proj: &Path, runtime: &str, scope: &str, extra: &[&str]) -> (i32, S
 }
 
 #[test]
-fn antigravity_wave2_adapter_cases() {
+fn antigravity_adapter_cases() {
     let tmp = temp_dir("ag-w2");
     let root_ws = tmp.join("ws");
     let sub_pkg = root_ws.join("packages/app");
@@ -252,7 +252,7 @@ fn claude_description_limit_uses_scalars_but_reports_utf8_bytes() {
 }
 
 #[test]
-fn claude_wave2_adapter_cases() {
+fn claude_adapter_cases() {
     let tmp = temp_dir("cl-w2");
     let uroot = tmp.join("uroot");
     let proj = tmp.join("proj");
@@ -320,7 +320,7 @@ fn claude_wave2_adapter_cases() {
         "effective",
         &["--root", uroot.to_str().unwrap()],
     );
-    assert_eq!(ec, 0, "Valid Claude Wave 2 fixture must pass: {out}");
+    assert_eq!(ec, 0, "Valid Claude fixture must pass: {out}");
     let doc = parse_json(&out, JsonMode::Strict).unwrap();
     let obj = doc.as_object().unwrap();
     let findings = obj["findings"].as_array().unwrap();
@@ -430,7 +430,7 @@ fn claude_wave2_adapter_cases() {
 }
 
 #[test]
-fn opencode_wave2_adapter_cases() {
+fn opencode_adapter_cases() {
     let tmp = temp_dir("oc-w2");
     let proj = tmp.join("proj");
     fs::create_dir_all(proj.join(".opencode/custom-skills/s1")).unwrap();

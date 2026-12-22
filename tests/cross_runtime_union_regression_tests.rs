@@ -449,12 +449,21 @@ fn union_remote_external_inherits_diagnostics_parity_and_r10_disabled() {
     .unwrap();
 
     for rt in ["antigravity", "claude", "opencode"] {
-        // Default check (warn skip policy) -> exit 0 (non-security skips), completeness incomplete
+        // v1.0.2 catches credentialed URLs inside OpenCode instructions[]/skills[] arrays (R09b)
+        // while keeping the remote skip itself redacted and non-security.
         let (ec_warn, out_warn, _, doc_warn) =
             run_json("check", &proj, &["--scope", "project", "--runtime", rt]);
         assert_eq!(
-            ec_warn, 0,
-            "Non-security remote/external/inherits skips must stay exit 0 by default under {rt}: {out_warn}"
+            ec_warn, 1,
+            "Credentialed remote URL in opencode.json array must fail R09b under {rt}: {out_warn}"
+        );
+        assert!(
+            doc_warn.as_object().unwrap()["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f.as_object().unwrap()["ruleId"].as_str() == Some("R09b")),
+            "Expected R09b finding for credentialed array URL under {rt}: {out_warn}"
         );
         assert_eq!(
             doc_warn.as_object().unwrap()["completeness"].as_str(),

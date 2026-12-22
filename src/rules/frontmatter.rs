@@ -191,7 +191,7 @@ pub fn run_r08(
                 });
             }
             FrontmatterState::Parsed(fm) if ir.runtime == Runtime::Antigravity && run_b => {
-                // P0-5: Folder == name NOT enforced. Missing description = error; missing name = info.
+                // Folder == name NOT enforced. Missing description = error; missing name = info.
                 let has_desc = fm
                     .scalars
                     .get("description")

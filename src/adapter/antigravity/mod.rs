@@ -34,6 +34,16 @@ pub fn load_antigravity(
     budget: &mut ReadBudget,
     walk_cache: &mut WalkCache,
 ) -> ContextIr {
+    load_antigravity_with_nested(req, cfg, budget, walk_cache, None)
+}
+
+pub(super) fn load_antigravity_with_nested(
+    req: &AdapterRequest,
+    cfg: &AcgConfig,
+    budget: &mut ReadBudget,
+    walk_cache: &mut WalkCache,
+    pre_nested: Option<&fs_safe::NestedConfigDiscovery>,
+) -> ContextIr {
     let mut ir = req.initial_context(
         Runtime::Antigravity,
         &["antigravity_mcp_doc_conflict:public_lazy_vs_installed_system_prompt"],
@@ -114,7 +124,7 @@ pub fn load_antigravity(
             );
         }
 
-        scan_nested_workspace_rules(&req.project_root, &mut ctx, &mut ir);
+        scan_nested_workspace_rules(&req.project_root, pre_nested, &mut ctx, &mut ir);
     }
 
     ir
@@ -130,7 +140,7 @@ fn load_root_rules(
 ) {
     for name in ["GEMINI.md", "AGENTS.md"] {
         let p = dir.join(name);
-        if p.exists() || fs::symlink_metadata(&p).is_ok() {
+        if fs::symlink_metadata(&p).is_ok() {
             load_rule_file(
                 &p,
                 display_base,
@@ -211,12 +221,12 @@ fn scan_antigravity_root(
     }
 
     let mcp_path = custom_root.join("mcp_config.json");
-    if !ctx.no_mcp && (mcp_path.exists() || fs::symlink_metadata(&mcp_path).is_ok()) {
+    if !ctx.no_mcp && fs::symlink_metadata(&mcp_path).is_ok() {
         loaders::load_mcp_config(&mcp_path, display_base, boundary_root, layer, ctx, ir);
     }
 
     let hooks_path = custom_root.join("hooks.json");
-    if hooks_path.exists() || fs::symlink_metadata(&hooks_path).is_ok() {
+    if fs::symlink_metadata(&hooks_path).is_ok() {
         loaders::load_json_other(
             &hooks_path,
             display_base,
@@ -230,7 +240,7 @@ fn scan_antigravity_root(
 
     for manifest_name in ["rules.json", "skills.json", "plugins.json"] {
         let mp = custom_root.join(manifest_name);
-        if mp.exists() || fs::symlink_metadata(&mp).is_ok() {
+        if fs::symlink_metadata(&mp).is_ok() {
             loaders::load_manifest_file(
                 &mp,
                 manifest_name,
@@ -244,12 +254,24 @@ fn scan_antigravity_root(
     }
 }
 
-fn scan_nested_workspace_rules(project_root: &Path, ctx: &mut AgCtx<'_>, ir: &mut ContextIr) {
-    let discovery = fs_safe::discover_nested_agent_configs(project_root, false, &mut ir.skips);
-    for f in discovery.files {
-        if file_name_eq_ascii(&f, "AGENTS.md") || file_name_eq_ascii(&f, "GEMINI.md") {
+fn scan_nested_workspace_rules(
+    project_root: &Path,
+    pre_nested: Option<&fs_safe::NestedConfigDiscovery>,
+    ctx: &mut AgCtx<'_>,
+    ir: &mut ContextIr,
+) {
+    let owned;
+    let discovery = match pre_nested {
+        Some(d) => d,
+        None => {
+            owned = fs_safe::discover_nested_agent_configs(project_root, false, &mut ir.skips);
+            &owned
+        }
+    };
+    for f in &discovery.files {
+        if file_name_eq_ascii(f, "AGENTS.md") || file_name_eq_ascii(f, "GEMINI.md") {
             load_rule_file(
-                &f,
+                f,
                 project_root,
                 project_root,
                 Layer::Project,

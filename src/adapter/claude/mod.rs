@@ -40,14 +40,28 @@ pub fn load_claude(
     budget: &mut ReadBudget,
     walk_cache: &mut WalkCache,
 ) -> ContextIr {
-    let tool_search_disabled = std::env::var("ENABLE_TOOL_SEARCH")
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "false" | "0" | "off"
-            )
-        })
-        .unwrap_or(false);
+    load_claude_with_nested(req, cfg, budget, walk_cache, None)
+}
+
+pub(super) fn load_claude_with_nested(
+    req: &AdapterRequest,
+    cfg: &AcgConfig,
+    budget: &mut ReadBudget,
+    walk_cache: &mut WalkCache,
+    pre_nested: Option<&fs_safe::NestedConfigDiscovery>,
+) -> ContextIr {
+    let tool_search_disabled = if req.scope == Scope::Project {
+        false
+    } else {
+        std::env::var("ENABLE_TOOL_SEARCH")
+            .map(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "false" | "0" | "off"
+                )
+            })
+            .unwrap_or(false)
+    };
 
     let mut ir = req.initial_context(
         Runtime::Claude,
@@ -143,7 +157,7 @@ pub fn load_claude(
             if !req.no_mcp && req.user_root_override.is_none() {
                 if let Some(home) = uroot.parent() {
                     let cj = home.join(".claude.json");
-                    if cj.exists() || fs::symlink_metadata(&cj).is_ok() {
+                    if fs::symlink_metadata(&cj).is_ok() {
                         skills::load_claude_mcp(&cj, home, home, Layer::User, &mut ctx, &mut ir);
                     }
                 }
@@ -151,7 +165,7 @@ pub fn load_claude(
         }
     }
 
-    // 3. Project layer (per-artifact stop rules per Rev 8 §3)
+    // 3. Project layer (per-artifact stop rules per runtime spec)
     if matches!(req.scope, Scope::Project | Scope::Effective) {
         // (a) CLAUDE.md / CLAUDE.local.md / .claude/CLAUDE.md / AGENTS.md fallback walk parents except fs root
         let mut walk_dirs = Vec::new();
@@ -188,7 +202,7 @@ pub fn load_claude(
             );
         }
 
-        scan_nested_claude_md(&req.project_root, &mut ctx, &mut ir);
+        scan_nested_claude_md(&req.project_root, pre_nested, &mut ctx, &mut ir);
 
         // (b) Skills, rules, commands, .mcp.json stop at repo (git) root
         for rdir in repo_dirs {
@@ -234,7 +248,7 @@ pub fn load_claude(
             }
             if !req.no_mcp {
                 let mcp = rdir.join(".mcp.json");
-                if mcp.exists() || fs::symlink_metadata(&mcp).is_ok() {
+                if fs::symlink_metadata(&mcp).is_ok() {
                     skills::load_claude_mcp(
                         &mcp,
                         &req.project_root,
@@ -364,7 +378,7 @@ fn load_claude_dir_memory_files(
         dir.join("CLAUDE.local.md"),
         dir.join(".claude").join("CLAUDE.md"),
     ] {
-        if candidate.exists() || fs::symlink_metadata(&candidate).is_ok() {
+        if fs::symlink_metadata(&candidate).is_ok() {
             found_claude_md = true;
             load_claude_rule_file(
                 &candidate,
@@ -379,7 +393,7 @@ fn load_claude_dir_memory_files(
     }
     if !found_claude_md {
         let agents_fallback = dir.join("AGENTS.md");
-        if agents_fallback.exists() || fs::symlink_metadata(&agents_fallback).is_ok() {
+        if fs::symlink_metadata(&agents_fallback).is_ok() {
             load_claude_rule_file(
                 &agents_fallback,
                 display_base,
@@ -393,8 +407,20 @@ fn load_claude_dir_memory_files(
     }
 }
 
-fn scan_nested_claude_md(project_root: &Path, ctx: &mut ClaudeCtx<'_>, ir: &mut ContextIr) {
-    let discovery = fs_safe::discover_nested_agent_configs(project_root, false, &mut ir.skips);
+fn scan_nested_claude_md(
+    project_root: &Path,
+    pre_nested: Option<&fs_safe::NestedConfigDiscovery>,
+    ctx: &mut ClaudeCtx<'_>,
+    ir: &mut ContextIr,
+) {
+    let owned;
+    let discovery = match pre_nested {
+        Some(d) => d,
+        None => {
+            owned = fs_safe::discover_nested_agent_configs(project_root, false, &mut ir.skips);
+            &owned
+        }
+    };
     // Track directories that have CLAUDE.md/CLAUDE.local.md so AGENTS.md is loaded as fallback only.
     let mut dirs_with_claude: BTreeSet<PathBuf> = BTreeSet::new();
     let mut nested_agents: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();

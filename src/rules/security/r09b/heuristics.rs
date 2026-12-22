@@ -1,6 +1,6 @@
 use crate::parse::markdown::percent_decode_utf8;
 
-use super::super::providers::PROVIDERS;
+use super::super::providers::{validate_provider_token, PROVIDERS};
 
 const SUSPECT_KEY_SEGMENTS: &[&str] = &[
     "KEY",
@@ -10,6 +10,8 @@ const SUSPECT_KEY_SEGMENTS: &[&str] = &[
     "AUTHTOKEN",
     "REFRESHTOKEN",
     "IDTOKEN",
+    "BEARER",
+    "COOKIE",
     "BEARERTOKEN",
     "SECRET",
     "APISECRET",
@@ -45,6 +47,7 @@ const ALLOWLISTED_NON_SECRET_KEYS: &[&str] = &[
     "AUTHOR",
     "BYPASS_CACHE",
     "TOKENIZERS_PARALLELISM",
+    "PASS_RATE",
     "PWD",
 ];
 
@@ -100,7 +103,10 @@ const NON_R09A_TOKEN_PREFIXES: &[&str] = &[
     "rk_", "sg.", "hf_", "pat_", "tok_", "token_", "key_", "secret_", "api_key", "apikey",
 ];
 
-pub(super) fn record_secret_literal(raw: &str, detected_literals: &mut Vec<String>) {
+pub(in crate::rules::security) fn record_secret_literal(
+    raw: &str,
+    detected_literals: &mut Vec<String>,
+) {
     let trimmed = raw.trim();
     if trimmed.len() >= 6 {
         detected_literals.push(trimmed.to_string());
@@ -115,17 +121,72 @@ pub(super) fn split_command_tokens(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
-    for ch in cmd.chars() {
+    let mut quote_escaped = false;
+    let mut chars = cmd.chars().peekable();
+    while let Some(ch) = chars.next() {
         match quote {
-            Some(q) if ch == q => quote = None,
-            Some(_) => cur.push(ch),
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch.is_whitespace() => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
+            Some(q) => {
+                if quote_escaped && ch == '\\' && chars.peek() == Some(&q) {
+                    let _ = chars.next();
+                    quote = None;
+                    quote_escaped = false;
+                } else if !quote_escaped
+                    && q == '"'
+                    && ch == '\\'
+                    && matches!(chars.peek(), Some('"' | '\\'))
+                {
+                    if let Some(next_ch) = chars.next() {
+                        cur.push(next_ch);
+                    }
+                } else if !quote_escaped && ch == q {
+                    quote = None;
+                } else {
+                    cur.push(ch);
                 }
             }
-            None => cur.push(ch),
+            None => {
+                if ch == '\\' && matches!(chars.peek(), Some('"' | '\'')) {
+                    if let Some(q) = chars.next() {
+                        quote = Some(q);
+                        quote_escaped = true;
+                    }
+                } else if ch == '$' && chars.peek() == Some(&'\'') {
+                    let _ = chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\'' {
+                            break;
+                        }
+                        if c == '\\' {
+                            match chars.next() {
+                                Some('t') => cur.push('\t'),
+                                Some('n') => cur.push('\n'),
+                                Some('r') => cur.push('\r'),
+                                Some('f') => cur.push('\x0c'),
+                                Some('v') => cur.push('\x0b'),
+                                Some('\\') => cur.push('\\'),
+                                Some('\'') => cur.push('\''),
+                                Some('"') => cur.push('"'),
+                                Some(other) => {
+                                    cur.push('\\');
+                                    cur.push(other);
+                                }
+                                None => cur.push('\\'),
+                            }
+                        } else {
+                            cur.push(c);
+                        }
+                    }
+                } else if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                    quote_escaped = false;
+                } else if ch.is_whitespace() {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    cur.push(ch);
+                }
+            }
         }
     }
     if !cur.is_empty() {
@@ -139,7 +200,7 @@ pub(super) fn is_cli_mode_word(val: &str) -> bool {
     CLI_NON_SECRET_MODE_WORDS.contains(&low.as_str())
 }
 
-pub(super) fn is_non_secret_mode_value(key: &str, raw_val: &str) -> bool {
+pub(in crate::rules::security) fn is_non_secret_mode_value(key: &str, raw_val: &str) -> bool {
     let trimmed = raw_val.trim();
     if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_whitespace()) {
         return false;
@@ -155,11 +216,46 @@ pub(super) fn is_non_secret_mode_value(key: &str, raw_val: &str) -> bool {
     {
         return SELECTOR_EXTRA_MODE_WORDS.contains(&low.as_str());
     }
+    // Narrow safe env-var name exemption (e.g. Codex bearer_token_env_var = "MY_API_TOKEN").
+    // Strictly trailing ENV_VAR or ENV_NAME (NEVER ENV_KEY, since PROD_ENV_KEY can be a real secret!).
+    if is_env_var_reference_key(&segments) && is_valid_env_var_name(trimmed) {
+        return true;
+    }
     false
 }
 
+fn is_env_var_reference_key(segments: &[String]) -> bool {
+    segments.len() >= 2
+        && segments[segments.len() - 2] == "ENV"
+        && matches!(segments[segments.len() - 1].as_str(), "VAR" | "NAME")
+}
+
+fn is_valid_env_var_name(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    if !(2..=64).contains(&bytes.len()) || !bytes[0].is_ascii_uppercase() {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+    {
+        return false;
+    }
+    if has_known_provider_token_prefix(val) {
+        return false;
+    }
+    // Reject pure uppercase hex strings >= 16 chars without underscores (looks like a real key/token).
+    if val.len() >= 16 && !val.contains('_') && bytes.iter().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    true
+}
+
 fn has_known_provider_token_prefix(s: &str) -> bool {
-    PROVIDERS.iter().any(|p| s.contains(p.prefix))
+    PROVIDERS.iter().any(|spec| {
+        s.match_indices(spec.prefix)
+            .any(|(pos, _)| validate_provider_token(s, pos, spec).is_some())
+    })
 }
 
 fn is_url_userinfo_token_like(raw: &str) -> bool {
@@ -205,9 +301,53 @@ fn is_url_userinfo_token_like(raw: &str) -> bool {
     false
 }
 
-pub(super) fn looks_like_url_or_proto_relative(s: &str) -> bool {
+pub(super) fn has_known_network_url_scheme(s: &str) -> bool {
     let trimmed = s.trim();
-    trimmed.contains("://") || trimmed.starts_with("//")
+    if let Some(scheme_pos) = trimmed.find("://") {
+        let scheme = trimmed[..scheme_pos].to_ascii_lowercase();
+        return matches!(
+            scheme.as_str(),
+            "http"
+                | "https"
+                | "ws"
+                | "wss"
+                | "ftp"
+                | "ftps"
+                | "postgres"
+                | "postgresql"
+                | "mysql"
+                | "redis"
+                | "rediss"
+                | "mongodb"
+                | "mongodb+srv"
+                | "amqp"
+                | "amqps"
+                | "grpc"
+                | "grpcs"
+                | "ssh"
+                | "git+ssh"
+                | "sftp"
+                | "ldap"
+                | "ldaps"
+        );
+    }
+    false
+}
+
+pub(in crate::rules::security) fn looks_like_url_or_proto_relative(s: &str) -> bool {
+    let trimmed = s.trim();
+    if let Some(scheme_pos) = trimmed.find("://") {
+        let scheme = &trimmed[..scheme_pos];
+        if !scheme.is_empty()
+            && scheme.as_bytes()[0].is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return true;
+        }
+    }
+    trimmed.starts_with("//")
 }
 
 fn extract_scheme_and_authority_tail(url: &str) -> Option<(Option<&str>, &str)> {
@@ -231,7 +371,10 @@ fn extract_scheme_and_authority_tail(url: &str) -> Option<(Option<&str>, &str)> 
     None
 }
 
-pub(super) fn url_has_embedded_secret(url: &str, detected_literals: &mut Vec<String>) -> bool {
+pub(in crate::rules::security) fn url_has_embedded_secret(
+    url: &str,
+    detected_literals: &mut Vec<String>,
+) -> bool {
     let Some((scheme, after_scheme)) = extract_scheme_and_authority_tail(url) else {
         return false;
     };
@@ -276,6 +419,17 @@ pub(super) fn url_has_embedded_secret(url: &str, detected_literals: &mut Vec<Str
             }
         }
     }
+    if url_query_or_fragment_has_secret(url, detected_literals) {
+        found = true;
+    }
+    found
+}
+
+pub(in crate::rules::security) fn url_query_or_fragment_has_secret(
+    url: &str,
+    detected_literals: &mut Vec<String>,
+) -> bool {
+    let mut found = false;
     if let Some((_, query_and_frag)) = url.split_once('?') {
         let query = query_and_frag.split('#').next().unwrap_or(query_and_frag);
         if kv_pairs_have_secret(query, detected_literals) {
@@ -325,10 +479,10 @@ pub(super) fn is_url_like_key(key: &str) -> bool {
         .is_some_and(|last| URL_KEY_SUFFIXES.contains(&last.as_str()))
 }
 
-/// Whole-segment + ASCII camelCase splitter (P0-4): catches `apiKey`, `API_TOKEN`, `client_secret`,
+/// Whole-segment + ASCII camelCase splitter: catches `apiKey`, `API_TOKEN`, `client_secret`,
 /// `Proxy-Authorization`, plural `KEYS`/`TOKENS`, `:` delimiters; avoids substring FPs on
 /// `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `KEYBOARD_LAYOUT`, `BYPASS_CACHE`, `AUTHOR`.
-pub(super) fn is_secret_suspect_key(key: &str) -> bool {
+pub(in crate::rules::security) fn is_secret_suspect_key(key: &str) -> bool {
     let segments = split_key_segments(key);
     if segments.is_empty() {
         return false;
@@ -354,20 +508,22 @@ fn split_key_segments(key: &str) -> Vec<String> {
     let mut cur = String::new();
     let chars: Vec<char> = key.chars().collect();
     for (idx, &ch) in chars.iter().enumerate() {
-        if matches!(ch, '_' | '-' | '.' | '/' | ' ' | ':') {
+        if matches!(ch, '_' | '-' | '.' | '/' | ' ' | ':' | '~') {
             if !cur.is_empty() {
                 out.push(cur.to_ascii_uppercase());
                 cur.clear();
             }
             continue;
         }
-        if ch.is_ascii_uppercase()
-            && idx > 0
-            && chars[idx - 1].is_ascii_lowercase()
-            && !cur.is_empty()
-        {
-            out.push(cur.to_ascii_uppercase());
-            cur.clear();
+        if ch.is_ascii_uppercase() && idx > 0 && !cur.is_empty() {
+            let prev_lower = chars[idx - 1].is_ascii_lowercase();
+            let acronym_end = chars[idx - 1].is_ascii_uppercase()
+                && idx + 1 < chars.len()
+                && chars[idx + 1].is_ascii_lowercase();
+            if prev_lower || acronym_end {
+                out.push(cur.to_ascii_uppercase());
+                cur.clear();
+            }
         }
         cur.push(ch);
     }
@@ -381,7 +537,7 @@ const MAX_SHELL_EXPANSION_DEPTH: usize = 32;
 
 /// Checks if a config value is a plaintext secret literal (checking `${VAR:-default}` and `${VAR:+alt}`,
 /// exempting pure env/file refs, Windows `%VAR%`, local file paths, bools, numbers, and placeholders).
-pub(super) fn is_plaintext_secret_literal(val: &str) -> bool {
+pub(in crate::rules::security) fn is_plaintext_secret_literal(val: &str) -> bool {
     let mut current = val;
     let mut depth = 0usize;
 
@@ -649,29 +805,121 @@ fn is_pure_number(s: &str) -> bool {
         && body.bytes().filter(|&b| b == b'.').count() <= 1
 }
 
-fn is_local_file_path(s: &str) -> bool {
-    if PROVIDERS.iter().any(|p| s.contains(p.prefix)) {
+const KNOWN_ABS_ROOT_DIRS: &[&str] = &[
+    "etc",
+    "var",
+    "run",
+    "home",
+    "users",
+    "opt",
+    "tmp",
+    "usr",
+    "srv",
+    "mnt",
+    "root",
+    "private",
+    "library",
+    "secrets",
+    "vault",
+    "certs",
+    "config",
+    "app",
+    "workspace",
+    "data",
+];
+
+fn is_plausible_path_segment(seg: &str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." {
+        return true;
+    }
+    let bytes = seg.as_bytes();
+    if bytes.len() >= 8 && bytes.iter().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    if s.starts_with("./")
-        || s.starts_with("../")
-        || s.starts_with("~/")
-        || (s.len() >= 3
-            && s.as_bytes()[0].is_ascii_alphabetic()
-            && s.as_bytes()[1] == b':'
-            && matches!(s.as_bytes()[2], b'\\' | b'/'))
-    {
-        return true;
+    if bytes.len() >= 16 && bytes.iter().all(|b| b.is_ascii_hexdigit()) {
+        return false;
     }
-    if s.starts_with('/') && !s.bytes().any(|b| b.is_ascii_whitespace()) {
-        return s[1..].contains('/') || has_known_file_extension(s);
+    let has_upper = bytes.iter().any(|b| b.is_ascii_uppercase());
+    let has_lower = bytes.iter().any(|b| b.is_ascii_lowercase());
+    let has_digit = bytes.iter().any(|b| b.is_ascii_digit());
+    let has_underscore = bytes.contains(&b'_');
+    if bytes.len() >= 12 && has_upper && !has_lower && (has_digit || has_underscore) {
+        return false;
     }
-    if !s.contains("://")
-        && s.contains('/')
-        && !s.bytes().any(|b| b.is_ascii_whitespace())
-        && has_known_file_extension(s)
+    if bytes.len() >= 12 && has_upper && has_lower {
+        if has_digit {
+            return false;
+        }
+        let transitions = bytes
+            .windows(2)
+            .filter(|w| w[0].is_ascii_lowercase() != w[1].is_ascii_lowercase())
+            .count();
+        if transitions >= 4 {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_local_file_path(s: &str) -> bool {
+    if has_known_provider_token_prefix(s) {
+        return false;
+    }
+    if s.contains('=')
+        || s.contains('+')
+        || s.contains("//")
+        || s.contains("://")
+        || s.ends_with('/')
+        || s.ends_with('\\')
+        || s.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        return true;
+        return false;
+    }
+    let norm = s.replace('\\', "/");
+    let has_ext = has_known_file_extension(&norm);
+
+    // Windows drive-letter path (e.g. C:\secrets\key.pem)
+    if norm.len() >= 3
+        && norm.as_bytes()[0].is_ascii_alphabetic()
+        && norm.as_bytes()[1] == b':'
+        && norm.as_bytes()[2] == b'/'
+    {
+        let tail = &norm[3..];
+        let segs: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        return !segs.is_empty() && segs.iter().all(|p| is_plausible_path_segment(p));
+    }
+
+    if let Some(tail) = norm.strip_prefix("~/") {
+        let segs: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        if segs.is_empty() || !segs.iter().all(|p| is_plausible_path_segment(p)) {
+            return false;
+        }
+        return has_ext || segs.len() >= 2 || segs[0].starts_with('.');
+    }
+
+    if let Some(tail) = norm.strip_prefix("./").or_else(|| norm.strip_prefix("../")) {
+        let segs: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        if segs.is_empty() || !segs.iter().all(|p| is_plausible_path_segment(p)) {
+            return false;
+        }
+        return has_ext || segs.len() >= 2;
+    }
+
+    if let Some(tail) = norm.strip_prefix('/') {
+        let segs: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        if segs.is_empty() || !segs.iter().all(|p| is_plausible_path_segment(p)) {
+            return false;
+        }
+        if has_ext {
+            return true;
+        }
+        return segs.len() >= 2
+            && KNOWN_ABS_ROOT_DIRS.contains(&segs[0].to_ascii_lowercase().as_str());
+    }
+
+    if norm.contains('/') && has_ext {
+        let segs: Vec<&str> = norm.split('/').filter(|p| !p.is_empty()).collect();
+        return segs.iter().all(|p| is_plausible_path_segment(p));
     }
     false
 }

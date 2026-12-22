@@ -266,7 +266,7 @@ pub(super) fn scan_claude_auto_memory(
 ) {
     let mut mem_files = Vec::new();
     let direct = user_root.join("memory").join("MEMORY.md");
-    if direct.exists() || fs::symlink_metadata(&direct).is_ok() {
+    if fs::symlink_metadata(&direct).is_ok() {
         mem_files.push(direct);
     }
 

@@ -10,7 +10,7 @@ const JACCARD_THRESHOLD: f64 = 0.5;
 const MIN_JACCARD_TOKENS: usize = 4;
 
 /// R03:
-/// - Exact duplicate advertised skill ID/name WITHIN THE SAME LAYER -> `error` (P1-4)
+/// - Exact duplicate advertised skill ID/name WITHIN THE SAME LAYER -> `error`
 /// - Cross-layer same-name override -> `info` (shadow)
 /// - Mirrored `.claude/skills` <-> `.agents/skills` in OpenCode -> `info`
 /// - Exact sorted interned-token Jaccard >= 0.5 (>= 4 tokens) strictly among advertised skills -> `warn` (B6)
@@ -123,7 +123,7 @@ pub fn run_r03(ir: &ContextIr, findings: &mut Vec<Finding>) {
             }
         }
 
-        // Cross-layer shadowing -> info (P1-4)
+        // Cross-layer shadowing -> info
         if by_layer.len() >= 2 {
             let user_skill = by_layer.get(&Layer::User).and_then(|v| v.first()).copied();
             let proj_skill = by_layer

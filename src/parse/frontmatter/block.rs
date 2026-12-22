@@ -90,7 +90,7 @@ pub(super) fn parse_empty_value_block(
         });
     }
 
-    // Frontmatter mode (P0-5): skip unknown nested maps by indentation without skipping the file.
+    // Frontmatter mode: skip unknown nested maps by indentation without skipping the file.
     while i < lines.len() {
         let ln = lines[i];
         if ln.trim().is_empty() || ln.trim_start().starts_with('#') {

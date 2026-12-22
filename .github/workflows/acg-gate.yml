@@ -32,4 +32,4 @@ jobs:
           compare-base: true
           comment: true
           summary: true
-          upload-sarif: true
+          upload-sarif: ${{ !github.event.repository.private }}

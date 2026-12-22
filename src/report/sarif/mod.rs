@@ -10,21 +10,6 @@ use crate::model::{Finding, Range, RelatedLocation, ScanReport, Severity, SkipEn
 use crate::parse::json::escape_json_str;
 
 pub fn render_sarif(report: &ScanReport) -> String {
-    // Build deterministic rule index map covering full catalog + any unexpected rule IDs.
-    let mut rule_index_map: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut extra_rule_ids: Vec<&str> = Vec::new();
-
-    for (idx, desc) in RULE_CATALOG.iter().enumerate() {
-        rule_index_map.insert(desc.id, idx);
-    }
-    for f in &report.findings {
-        if !rule_index_map.contains_key(f.rule_id.as_str()) {
-            let next_idx = RULE_CATALOG.len() + extra_rule_ids.len();
-            rule_index_map.insert(f.rule_id.as_str(), next_idx);
-            extra_rule_ids.push(f.rule_id.as_str());
-        }
-    }
-
     let mut out = String::with_capacity(8192);
     out.push_str("{\n");
     write_str_field(
@@ -36,22 +21,151 @@ pub fn render_sarif(report: &ScanReport) -> String {
     );
     write_str_field(&mut out, 2, "version", "2.1.0", true);
     out.push_str("  \"runs\": [\n");
+    write_sarif_run(&mut out, report, "acg", &report.findings, &report.skips);
+    out.push('\n');
+    out.push_str("  ]\n");
+    out.push_str("}\n");
+    out
+}
+
+/// Renders multi-runtime SARIF 2.1.0 output: one run per evaluated runtime profile
+/// containing non-`R09*` findings/skips, plus one dedicated `acg/security` run containing
+/// deduplicated `R09*` findings and security-relevant skips across the union.
+pub fn render_sarif_multi(reports: &[ScanReport]) -> String {
+    if reports.is_empty() {
+        return String::from(
+            "{\n  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": []\n}\n",
+        );
+    }
+    let mut out = String::with_capacity(16384);
+    out.push_str("{\n");
+    write_str_field(
+        &mut out,
+        2,
+        "$schema",
+        "https://json.schemastore.org/sarif-2.1.0.json",
+        true,
+    );
+    write_str_field(&mut out, 2, "version", "2.1.0", true);
+    out.push_str("  \"runs\": [\n");
+
+    let mut seen_sec_fp = std::collections::BTreeSet::new();
+    let mut sec_findings: Vec<Finding> = Vec::new();
+    let mut seen_sec_skips = std::collections::BTreeSet::new();
+    let mut sec_skips: Vec<SkipEntry> = Vec::new();
+
+    let mut merged_trunc: Option<crate::model::ReportTruncation> = None;
+    for report in reports {
+        let non_sec_findings: Vec<Finding> = report
+            .findings
+            .iter()
+            .filter(|f| {
+                if is_r09_rule(&f.rule_id) {
+                    if seen_sec_fp.insert(f.fingerprint.clone()) {
+                        sec_findings.push((*f).clone());
+                    }
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect();
+        let non_sec_skips: Vec<SkipEntry> = report
+            .skips
+            .iter()
+            .filter(|s| {
+                if s.security_relevant {
+                    let key = (s.code, s.file.clone(), s.reason.clone());
+                    if seen_sec_skips.insert(key) {
+                        sec_skips.push((*s).clone());
+                    }
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect();
+        if let Some(ref tr) = report.truncation {
+            let m = merged_trunc.get_or_insert_with(|| crate::model::ReportTruncation {
+                omitted_findings: 0,
+                omitted_skips: 0,
+                omitted_sources: 0,
+                omitted_by_rule: BTreeMap::new(),
+            });
+            m.omitted_findings = m.omitted_findings.saturating_add(tr.omitted_findings);
+            m.omitted_skips = m.omitted_skips.saturating_add(tr.omitted_skips);
+            m.omitted_sources = m.omitted_sources.saturating_add(tr.omitted_sources);
+            for (k, v) in &tr.omitted_by_rule {
+                let entry = m.omitted_by_rule.entry(k.clone()).or_insert(0);
+                *entry = entry.saturating_add(*v);
+            }
+        }
+        write_sarif_run(&mut out, report, "acg", &non_sec_findings, &non_sec_skips);
+        out.push_str(",\n");
+    }
+
+    let mut sec_meta = reports[0].clone();
+    sec_meta.runtime_profile = "security-union".to_string();
+    sec_meta.completeness = if !sec_skips.is_empty() || merged_trunc.is_some() {
+        crate::model::Completeness::Incomplete
+    } else {
+        crate::model::Completeness::Complete
+    };
+    sec_meta.truncation = merged_trunc;
+    sec_meta.unmeasured_sources = Vec::new();
+    write_sarif_run(
+        &mut out,
+        &sec_meta,
+        "acg/security",
+        &sec_findings,
+        &sec_skips,
+    );
+    out.push('\n');
+    out.push_str("  ]\n");
+    out.push_str("}\n");
+    out
+}
+
+fn write_sarif_run(
+    out: &mut String,
+    report: &ScanReport,
+    driver_name: &str,
+    findings: &[Finding],
+    skips: &[SkipEntry],
+) {
+    // Build deterministic rule index map covering full catalog + any unexpected rule IDs.
+    let mut rule_index_map: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut extra_rule_ids: Vec<&str> = Vec::new();
+
+    for (idx, desc) in RULE_CATALOG.iter().enumerate() {
+        rule_index_map.insert(desc.id, idx);
+    }
+    for f in findings {
+        if !rule_index_map.contains_key(f.rule_id.as_str()) {
+            let next_idx = RULE_CATALOG.len() + extra_rule_ids.len();
+            rule_index_map.insert(f.rule_id.as_str(), next_idx);
+            extra_rule_ids.push(f.rule_id.as_str());
+        }
+    }
+
     out.push_str("    {\n");
-    write_str_field(&mut out, 6, "columnKind", "unicodeCodePoints", true);
+    write_str_field(out, 6, "columnKind", "unicodeCodePoints", true);
 
     // tool.driver
     out.push_str("      \"tool\": {\n");
     out.push_str("        \"driver\": {\n");
-    write_str_field(&mut out, 10, "name", "acg", true);
-    write_str_field(&mut out, 10, "fullName", "Agent Config Gate (acg)", true);
-    write_str_field(&mut out, 10, "version", &report.tool_version, true);
-    write_str_field(&mut out, 10, "semanticVersion", &report.tool_version, true);
+    write_str_field(out, 10, "name", driver_name, true);
+    write_str_field(out, 10, "fullName", "Agent Config Gate (acg)", true);
+    write_str_field(out, 10, "version", &report.tool_version, true);
+    write_str_field(out, 10, "semanticVersion", &report.tool_version, true);
 
     // rules
     out.push_str("          \"rules\": [\n");
     let total_rules = RULE_CATALOG.len() + extra_rule_ids.len();
     for (idx, desc) in RULE_CATALOG.iter().enumerate() {
-        write_rule_descriptor(&mut out, desc);
+        write_rule_descriptor(out, desc);
         if idx + 1 < total_rules {
             out.push_str(",\n");
         } else {
@@ -67,8 +181,11 @@ pub fn render_sarif(report: &ScanReport) -> String {
             category: "policy",
             tags: &["policy"],
             security_severity: None,
+            tamper_locked: false,
+            rationale: "Agent Config Gate diagnostic rule.",
+            remediation: "Review the reported finding location and adjust configuration as needed.",
         };
-        write_rule_descriptor(&mut out, &fallback);
+        write_rule_descriptor(out, &fallback);
         if RULE_CATALOG.len() + extra_i + 1 < total_rules {
             out.push_str(",\n");
         } else {
@@ -80,7 +197,7 @@ pub fn render_sarif(report: &ScanReport) -> String {
     // notifications (descriptors for all toolExecutionNotifications skip codes)
     out.push_str("          \"notifications\": [\n");
     for (idx, desc) in NOTIFICATION_CATALOG.iter().enumerate() {
-        write_notification_descriptor(&mut out, desc);
+        write_notification_descriptor(out, desc);
         if idx + 1 < NOTIFICATION_CATALOG.len() {
             out.push_str(",\n");
         } else {
@@ -92,12 +209,14 @@ pub fn render_sarif(report: &ScanReport) -> String {
     out.push_str("      },\n");
 
     // invocations
-    write_invocations(&mut out, report);
+    let mut inv_report = report.clone();
+    inv_report.skips = skips.to_vec();
+    write_invocations(out, &inv_report);
     out.push_str(",\n");
 
     // results
     out.push_str("      \"results\": [");
-    for (i, finding) in report.findings.iter().enumerate() {
+    for (i, finding) in findings.iter().enumerate() {
         if i == 0 {
             out.push('\n');
         } else {
@@ -107,17 +226,14 @@ pub fn render_sarif(report: &ScanReport) -> String {
             .get(finding.rule_id.as_str())
             .copied()
             .unwrap_or(0);
-        write_result(&mut out, report, finding, rule_idx);
+        write_result(out, report, finding, rule_idx);
     }
-    if !report.findings.is_empty() {
+    if !findings.is_empty() {
         out.push_str("\n      ");
     }
     out.push_str("]\n");
 
-    out.push_str("    }\n");
-    out.push_str("  ]\n");
-    out.push_str("}\n");
-    out
+    out.push_str("    }");
 }
 
 fn write_notification_descriptor(out: &mut String, desc: &NotificationDescriptor) {

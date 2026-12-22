@@ -1,5 +1,6 @@
 pub mod budget;
 pub(crate) mod cache;
+pub mod catalog;
 pub mod collision;
 pub mod duplication;
 pub mod frontmatter;
@@ -8,13 +9,14 @@ pub mod hygiene;
 pub mod mcp;
 pub mod references;
 pub mod security;
+pub(crate) mod shell_spec;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{is_r09_rule, r09_severity_floor, AcgConfig};
 use crate::model::{
-    Budget, Category, ContextIr, Finding, Layer, Range, Runtime, SavingsScope, Severity, SkipCode,
-    SkipEntry,
+    Budget, Category, ContextIr, Finding, Layer, Range, Runtime, SavingsScope, Scope, Severity,
+    SkipCode, SkipEntry,
 };
 use cache::RuleParseCache;
 
@@ -41,7 +43,7 @@ pub struct RuleRunOutput {
 
 type FileSuppressionMap<'a> = BTreeMap<(Layer, &'a str), Vec<(usize, usize, BTreeSet<String>)>>;
 
-/// FNV-1a 64-bit hex fingerprint over strictly non-secret semantic inputs (P0-3, P0-8).
+/// FNV-1a 64-bit hex fingerprint over strictly non-secret semantic inputs.
 pub fn make_fingerprint(
     rule_id: &str,
     layer: Layer,
@@ -67,12 +69,48 @@ pub fn make_fingerprint(
     format!("{hash:016x}")
 }
 
+/// Non-secret FNV-1a 64-bit hex digest for stabilizing per-target fingerprint anchors
+/// without placing raw paths or secret-adjacent strings into anchor labels.
+pub(crate) fn hash_anchor(s: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let prime: u64 = 0x0000_0100_0000_01b3;
+    for &b in s.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(prime);
+    }
+    format!("{hash:016x}")
+}
+
+#[doc(hidden)]
 pub fn run_m1a_rules(
     ir: &ContextIr,
     budget: &Budget,
     cfg: &AcgConfig,
     config_warnings: &[Finding],
     opts: &RuleRunOptions,
+) -> RuleRunOutput {
+    run_rules_scoped(ir, budget, cfg, config_warnings, opts, Scope::Effective)
+}
+
+pub(crate) fn run_rules_scoped(
+    ir: &ContextIr,
+    budget: &Budget,
+    cfg: &AcgConfig,
+    config_warnings: &[Finding],
+    opts: &RuleRunOptions,
+    scope: Scope,
+) -> RuleRunOutput {
+    run_rules_scoped_with_shared(ir, budget, cfg, config_warnings, opts, scope, None)
+}
+
+pub(crate) fn run_rules_scoped_with_shared(
+    ir: &ContextIr,
+    budget: &Budget,
+    cfg: &AcgConfig,
+    config_warnings: &[Finding],
+    opts: &RuleRunOptions,
+    scope: Scope,
+    shared_security: Option<&crate::engine::SharedProjectSecurity>,
 ) -> RuleRunOutput {
     let mut findings: Vec<Finding> = Vec::new();
     let mut skips: Vec<SkipEntry> = Vec::new();
@@ -94,7 +132,7 @@ pub fn run_m1a_rules(
         findings.push(cloned);
     }
 
-    // M1a + M1b rules
+    // Core rules
     // Antigravity 20k-token aggregate rules demotion forces incomplete completeness even if R01 is disabled.
     if ir.runtime == Runtime::Antigravity && budget::antigravity_rules_exceed_demotion_proxy(ir) {
         forced_incomplete = true;
@@ -108,13 +146,15 @@ pub fn run_m1a_rules(
     if !is_disabled(cfg, "R03") {
         collision::run_r03(ir, &mut findings);
     }
-    let (mcp_est_range, mcp_active_count) = if !is_disabled(cfg, "R04") && !opts.no_mcp {
+    let (mcp_est_range, mcp_active_count) = if opts.no_mcp {
+        ([0, 0], Some(0))
+    } else if !is_disabled(cfg, "R04") {
         let res = mcp::run_r04(ir, cfg, opts.no_path_probe, opts.strict_path, &mut findings);
         (res.est_token_range, Some(res.active_count))
-    } else if opts.no_mcp {
-        ([0, 0], Some(0))
     } else {
-        ([0, 0], None)
+        // Keep MCP budget counting + cross-layer shadowing deduplication accurate even when R04 is disabled.
+        let res = mcp::analyze_mcp_budget_only(ir, cfg);
+        (res.est_token_range, Some(res.active_count))
     };
     if !is_disabled(cfg, "R05") {
         references::run_r05(ir, &mut cache, &mut findings);
@@ -147,7 +187,7 @@ pub fn run_m1a_rules(
         hygiene::run_r13a(ir, cfg, &mut cache, &mut findings);
     }
     if !is_disabled(cfg, "R13b") && !is_disabled(cfg, "R13") {
-        hygiene::run_r13b(ir, &mut findings, &mut skips);
+        hygiene::run_r13b_scoped(ir, scope, opts.no_path_probe, &mut findings, &mut skips);
     }
     if !is_disabled(cfg, "R13") {
         for (idx, sk) in ir
@@ -204,22 +244,40 @@ pub fn run_m1a_rules(
         security::run_r14(ir, cfg, &mut cache, &mut findings, &mut skips);
     }
 
-    // R09 ALWAYS runs across the 3-runtime union (cannot be disabled)
+    // R09 ALWAYS runs across the union of all supported runtimes (cannot be disabled)
     let mut detected_r09b_literals: Vec<String> = Vec::new();
-    security::run_r09(
-        ir,
-        opts,
-        &mut cache,
-        &mut findings,
-        &mut skips,
-        &mut detected_r09b_literals,
-    );
+    if let Some(shared) = shared_security {
+        findings.extend(shared.r09_findings.iter().cloned());
+        skips.extend(shared.r09_skips.iter().cloned());
+        detected_r09b_literals.extend(shared.detected_r09b_literals.iter().cloned());
+        security::run_r09d_on_extra_files(
+            ir,
+            &shared.r09d_covered_paths,
+            &mut cache,
+            &mut findings,
+            &mut skips,
+        );
+    } else {
+        security::run_r09(
+            ir,
+            opts,
+            &mut cache,
+            &mut findings,
+            &mut skips,
+            &mut detected_r09b_literals,
+        );
+    }
 
     // Collect inline suppression spans + forbidden R09 inline-ignore attempts + unclosed blocks
     // Keyed by unique `(layer, rel_path)` so User and Project files with identical basenames never collide.
     let mut file_suppressions: FileSuppressionMap = BTreeMap::new();
     for f in &ir.security_union_files {
-        let is_md = f.rel_path.to_ascii_lowercase().ends_with(".md");
+        let low = f.rel_path.to_ascii_lowercase();
+        let is_md_or_txt = low.ends_with(".md") || low.ends_with(".mdc") || low.ends_with(".txt");
+        if !is_md_or_txt {
+            continue;
+        }
+        let is_md = low.ends_with(".md") || low.ends_with(".mdc");
         if !is_md && !f.content.contains("acg-ignore") {
             continue;
         }
@@ -361,7 +419,7 @@ pub fn run_m1a_rules(
         }
     }
 
-    // Deterministic sort (Rev 8 §6.3)
+    // Deterministic sort
     findings.sort_by(|a, b| {
         a.rule_id
             .cmp(&b.rule_id)
@@ -439,7 +497,7 @@ fn rule_priority(rule_id: &str) -> u8 {
     }
 }
 
-/// Byte-range deduplicated savings partitioned strictly into prefix vs on-demand (P0-8).
+/// Byte-range deduplicated savings partitioned strictly into prefix vs on-demand.
 pub fn compute_dedup_savings(findings: &[Finding], modeled_prefix_bytes: u64) -> (u64, u64) {
     let prefix = dedup_scope_savings(findings, SavingsScope::Prefix).min(modeled_prefix_bytes);
     let on_demand = dedup_scope_savings(findings, SavingsScope::OnDemand);

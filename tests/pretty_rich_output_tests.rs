@@ -399,7 +399,7 @@ fn unsupported_runtime_markers_surface_in_auto_and_silence_on_explicit() {
     assert_eq!(code, Some(0), "{json_out}");
     let doc = parse_json(&json_out, JsonMode::Strict).unwrap();
     let obj = doc.as_object().unwrap();
-    assert_eq!(obj["completeness"].as_str(), Some("complete"));
+    assert_eq!(obj["completeness"].as_str(), Some("incomplete"));
     let sources: Vec<&str> = obj["unmeasuredSources"]
         .as_array()
         .unwrap()
@@ -407,8 +407,8 @@ fn unsupported_runtime_markers_surface_in_auto_and_silence_on_explicit() {
         .filter_map(|v| v.as_str())
         .collect();
     for expected in [
-        "unsupported_runtime_detected:cursor",
-        "unsupported_runtime_detected:copilot",
+        "unevaluated_profile:cursor",
+        "unevaluated_profile:copilot",
         "unsupported_runtime_detected:codex",
     ] {
         assert!(sources.contains(&expected), "{sources:?}");
@@ -417,22 +417,22 @@ fn unsupported_runtime_markers_surface_in_auto_and_silence_on_explicit() {
     let (code, plain_out) = run("auto", "pretty", "never");
     assert_eq!(code, Some(0), "{plain_out}");
     assert!(
-        plain_out.contains("Note: detected unsupported runtime config (cursor, copilot, codex)"),
+        plain_out.contains("Note: detected unsupported runtime config (codex)"),
         "{plain_out}"
     );
 
     let (code, rich_out) = run("auto", "pretty", "always");
     assert_eq!(code, Some(0), "{rich_out}");
     assert!(rich_out.contains("[info] scope notice"), "{rich_out}");
-    assert!(rich_out.contains("cursor, copilot, codex"), "{rich_out}");
+    assert!(rich_out.contains("codex"), "{rich_out}");
     assert_all_box_lines_82_cols(&rich_out);
 
     let (code, md_out) = run("auto", "markdown", "never");
     assert_eq!(code, Some(0), "{md_out}");
     assert!(md_out.contains("### Unmeasured Sources"), "{md_out}");
     assert!(
-        md_out.contains(r"unsupported\_runtime\_detected:cursor")
-            && md_out.contains(r"unsupported\_runtime\_detected:copilot")
+        md_out.contains(r"unevaluated\_profile:cursor")
+            && md_out.contains(r"unevaluated\_profile:copilot")
             && md_out.contains(r"unsupported\_runtime\_detected:codex"),
         "{md_out}"
     );
@@ -467,11 +467,11 @@ fn unsupported_runtime_markers_surface_in_auto_and_silence_on_explicit() {
     assert_eq!(alt_out.status.code(), Some(0));
     let alt_stdout = String::from_utf8(alt_out.stdout).unwrap();
     assert!(
-        alt_stdout.contains("unsupported_runtime_detected:cursor"),
+        alt_stdout.contains("unevaluated_profile:cursor"),
         "{alt_stdout}"
     );
     assert!(
-        alt_stdout.contains("unsupported_runtime_detected:copilot"),
+        alt_stdout.contains("unevaluated_profile:copilot"),
         "{alt_stdout}"
     );
     assert!(

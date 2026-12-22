@@ -167,7 +167,8 @@ fn check_file_refs(
 ) {
     let md = cache.markdown(file);
 
-    for (idx, link) in md.markdown_links.iter().enumerate() {
+    let mut anchor_ords: BTreeMap<String, usize> = BTreeMap::new();
+    for link in &md.markdown_links {
         // Fast path: strictly relative non-traversing link targeting an already-loaded verified file.
         if !link.target.contains("..")
             && !link.target.starts_with('/')
@@ -184,14 +185,17 @@ fn check_file_refs(
         let (resolved, inside) =
             resolve_markdown_link_checked(&file.abs_path, &link.target, boundary_root);
         if !inside {
+            let anchor = format!("root_escape:{}", crate::rules::hash_anchor(&link.target));
+            let ord = *anchor_ords.get(&anchor).unwrap_or(&0);
+            anchor_ords.insert(anchor.clone(), ord + 1);
             findings.push(Finding {
                 rule_id: "R05".to_string(),
                 fingerprint: make_fingerprint(
                     "R05",
                     file.layer,
                     Some(&file.rel_path),
-                    "root_escape",
-                    idx,
+                    &anchor,
+                    ord,
                 ),
                 severity: Severity::Error,
                 category: Category::Reference,
@@ -221,14 +225,17 @@ fn check_file_refs(
             || link.target.starts_with("./references/")
             || link.target.contains("/references/");
         if is_ref_link && !resolved.exists() {
+            let anchor = format!("missing_ref:{}", crate::rules::hash_anchor(&link.target));
+            let ord = *anchor_ords.get(&anchor).unwrap_or(&0);
+            anchor_ords.insert(anchor.clone(), ord + 1);
             findings.push(Finding {
                 rule_id: "R05".to_string(),
                 fingerprint: make_fingerprint(
                     "R05",
                     file.layer,
                     Some(&file.rel_path),
-                    "missing_ref",
-                    idx,
+                    &anchor,
+                    ord,
                 ),
                 severity: Severity::Error,
                 category: Category::Reference,
@@ -253,16 +260,19 @@ fn check_file_refs(
         }
     }
 
-    for (idx, slash) in md.slash_invocations.iter().enumerate() {
+    for slash in &md.slash_invocations {
         if !known_commands.contains(&slash.name) {
+            let anchor = format!("missing_slash:{}", slash.name);
+            let ord = *anchor_ords.get(&anchor).unwrap_or(&0);
+            anchor_ords.insert(anchor.clone(), ord + 1);
             findings.push(Finding {
                 rule_id: "R05".to_string(),
                 fingerprint: make_fingerprint(
                     "R05",
                     file.layer,
                     Some(&file.rel_path),
-                    &format!("missing_slash:{}", slash.name),
-                    idx,
+                    &anchor,
+                    ord,
                 ),
                 severity: Severity::Warn,
                 category: Category::Reference,
@@ -297,10 +307,11 @@ fn builtin_slashes(rt: Runtime) -> &'static [&'static str] {
         Runtime::Antigravity => BUILTIN_SLASH_ANTIGRAVITY,
         Runtime::Claude => BUILTIN_SLASH_CLAUDE,
         Runtime::OpenCode => BUILTIN_SLASH_OPENCODE,
+        Runtime::Cursor | Runtime::Copilot => &[],
     }
 }
 
-/// R11 (M1b + M2): Unreferenced `references/**/*.md` (`info`) + Claude dead skills
+/// R11: Unreferenced `references/**/*.md` (`info`) + Claude dead skills
 /// (`disable-model-invocation: true && user-invocable: false` -> `warn`).
 pub(crate) fn run_r11(ir: &ContextIr, cache: &mut RuleParseCache<'_>, findings: &mut Vec<Finding>) {
     if ir.runtime == Runtime::Claude {
